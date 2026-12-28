@@ -2,9 +2,19 @@ import SwiftUI
 import UIKit
 
 struct ToolsView: View {
+    @AppStorage("appearanceMode") private var appearanceMode = "dark"
+
     var body: some View {
         NavigationStack {
             List {
+                Section("外观") {
+                    Picker("显示模式", selection: $appearanceMode) {
+                        Text("深色").tag("dark")
+                        Text("浅色").tag("light")
+                        Text("跟随系统").tag("system")
+                    }
+                    .pickerStyle(.segmented)
+                }
                 Section {
                     NavigationLink {
                         BatteryView()
@@ -64,7 +74,6 @@ struct ToolsView: View {
                     }
                 }
             }
-            .glassBackground()
             .navigationTitle("工具")
         }
     }
