@@ -3,6 +3,13 @@ import UIKit
 
 // MARK: - Model + private API access (LSApplicationWorkspace / LSApplicationProxy)
 
+enum AppCategory: String {
+    case user = "用户应用"
+    case trollStore = "巨魔应用"
+    case sideloaded = "侧载应用"
+    case system = "系统应用"
+}
+
 struct InstalledApp: Identifiable, Hashable {
     let bundleID: String
     let name: String
@@ -15,9 +22,23 @@ struct InstalledApp: Identifiable, Hashable {
     let teamID: String
     let minimumSystemVersion: String
     let sdkVersion: String
+    let dsid: String
+    let signerIdentity: String
+    let entitlements: [String: String]
+    let groupContainers: [String: URL]
 
     var id: String { bundleID }
     var isSystem: Bool { type.lowercased() != "user" }
+
+    var category: AppCategory {
+        if isSystem { return .system }
+        let privileged = entitlements["platform-application"] == "1"
+            || entitlements["com.apple.private.security.no-sandbox"] == "1"
+            || bundleID.hasPrefix("com.opa334.TrollStore")
+        if dsid.isEmpty && privileged { return .trollStore }
+        if dsid.isEmpty { return .sideloaded }
+        return .user
+    }
 }
 
 enum AppService {
@@ -49,6 +70,22 @@ enum AppService {
             var name = string(proxy, "localizedName")
             if name.isEmpty { name = string(proxy, "itemName") }
             if name.isEmpty { name = bundleID }
+
+            var dsid = ""
+            if let number = value(proxy, "applicationDSID") as? NSNumber, number.int64Value != 0 {
+                dsid = number.stringValue
+            }
+            var entitlements: [String: String] = [:]
+            if let dict = value(proxy, "entitlements") as? [String: Any] {
+                for (key, val) in dict {
+                    entitlements[key] = describeValue(val)
+                }
+            }
+            var groups: [String: URL] = [:]
+            if let dict = value(proxy, "groupContainerURLs") as? [String: URL] {
+                groups = dict
+            }
+
             return InstalledApp(
                 bundleID: bundleID,
                 name: name,
@@ -60,7 +97,11 @@ enum AppService {
                 vendor: string(proxy, "vendorName"),
                 teamID: string(proxy, "teamID"),
                 minimumSystemVersion: string(proxy, "minimumSystemVersion"),
-                sdkVersion: string(proxy, "sdkVersion")
+                sdkVersion: string(proxy, "sdkVersion"),
+                dsid: dsid,
+                signerIdentity: string(proxy, "signerIdentity"),
+                entitlements: entitlements,
+                groupContainers: groups
             )
         }
         .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -72,6 +113,43 @@ enum AppService {
         guard ws.responds(to: sel) else { return false }
         let result = ws.perform(sel, with: bundleID)?.takeUnretainedValue()
         return (result as? NSNumber)?.boolValue ?? true
+    }
+
+    /// System uninstall via LSApplicationWorkspace. Returns true if the API
+    /// accepted the request; caller should verify the app is gone afterwards.
+    static func uninstallApp(bundleID: String) -> Bool {
+        guard let ws = workspace() else { return false }
+        let sel = NSSelectorFromString("uninstallApplication:withOptions:")
+        guard ws.responds(to: sel),
+              let method = class_getInstanceMethod(type(of: ws), sel)
+        else { return false }
+        typealias UninstallFunc = @convention(c) (AnyObject, Selector, NSString, NSDictionary?) -> Bool
+        let imp = method_getImplementation(method)
+        let fn = unsafeBitCast(imp, to: UninstallFunc.self)
+        return fn(ws, sel, bundleID as NSString, nil)
+    }
+
+    /// Remove leftovers after uninstall: group containers, preferences, caches,
+    /// and the data container if it survived. Returns (removed, skipped) paths.
+    static func cleanupLeftovers(app: InstalledApp) -> (removed: [String], skipped: [String]) {
+        let fm = FileManager.default
+        var candidates: [URL] = Array(app.groupContainers.values)
+        candidates.append(URL(fileURLWithPath: "/var/mobile/Library/Preferences/\(app.bundleID).plist"))
+        candidates.append(URL(fileURLWithPath: "/var/mobile/Library/Caches/\(app.bundleID)"))
+        if let container = app.dataContainerURL {
+            candidates.append(container)
+        }
+        var removed: [String] = []
+        var skipped: [String] = []
+        for url in candidates where fm.fileExists(atPath: url.path) {
+            do {
+                try fm.removeItem(at: url)
+                removed.append(url.path)
+            } catch {
+                skipped.append(url.path)
+            }
+        }
+        return (removed, skipped)
     }
 
     private static var iconCache: [String: UIImage] = [:]
@@ -91,7 +169,6 @@ enum AppService {
     }
 
     /// Delete Library/Caches and tmp inside the app's data container.
-    /// Returns bytes freed (measured before deletion).
     static func clearCache(app: InstalledApp) -> Int64 {
         guard let container = app.dataContainerURL else { return 0 }
         let fm = FileManager.default
@@ -106,6 +183,42 @@ enum AppService {
             }
         }
         return freed
+    }
+
+    /// Delete everything inside the data container (fresh-install state).
+    static func clearAllData(app: InstalledApp) -> Int64 {
+        guard let container = app.dataContainerURL else { return 0 }
+        let fm = FileManager.default
+        let freed = directorySize(container)
+        if let items = try? fm.contentsOfDirectory(at: container, includingPropertiesForKeys: nil) {
+            for item in items {
+                try? fm.removeItem(at: item)
+            }
+        }
+        // Recreate the standard skeleton so the app launches cleanly.
+        for relative in ["Documents", "Library/Caches", "Library/Preferences", "tmp"] {
+            try? fm.createDirectory(
+                at: container.appendingPathComponent(relative),
+                withIntermediateDirectories: true
+            )
+        }
+        return freed
+    }
+
+    /// Kill running processes whose executable lives inside this app bundle.
+    static func killAppProcesses(app: InstalledApp) -> Int {
+        guard let bundlePath = app.bundleURL?.path else { return 0 }
+        var killed = 0
+        for dict in JTProcessList() {
+            guard let path = dict["path"] as? String,
+                  path.hasPrefix(bundlePath),
+                  let pid = (dict["pid"] as? NSNumber)?.int32Value,
+                  pid != ProcessInfo.processInfo.processIdentifier
+            else { continue }
+            var error: NSString?
+            if JTKillProcess(pid, 15, &error) { killed += 1 }
+        }
+        return killed
     }
 
     static func backupsDirectory(bundleID: String) -> URL {
@@ -125,7 +238,6 @@ enum AppService {
         }
     }
 
-    /// Copy the data container into Documents/Backups/<bundleID>/<timestamp>.
     static func backup(app: InstalledApp) -> (url: URL, copied: Int, skipped: Int)? {
         guard let container = app.dataContainerURL else { return nil }
         let formatter = DateFormatter()
@@ -136,14 +248,21 @@ enum AppService {
         return (destination, result.copied, result.skipped)
     }
 
-    /// Merge a backup back over the live data container.
     static func restore(app: InstalledApp, backup: URL) -> (copied: Int, skipped: Int)? {
         guard let container = app.dataContainerURL else { return nil }
         return copyTreeSkippingErrors(from: backup, to: container)
     }
+
+    static func infoPlist(app: InstalledApp) -> [(String, String)] {
+        guard let bundle = app.bundleURL,
+              let dict = NSDictionary(contentsOf: bundle.appendingPathComponent("Info.plist"))
+                as? [String: Any]
+        else { return [] }
+        return dict.keys.sorted().map { ($0, describeValue(dict[$0])) }
+    }
 }
 
-// MARK: - Views
+// MARK: - List view
 
 struct AppManagerView: View {
     @State private var apps: [InstalledApp] = []
@@ -153,6 +272,7 @@ struct AppManagerView: View {
 
     enum Filter: String, CaseIterable {
         case user = "用户"
+        case troll = "巨魔"
         case system = "系统"
         case all = "全部"
     }
@@ -160,8 +280,9 @@ struct AppManagerView: View {
     private var filtered: [InstalledApp] {
         apps.filter { app in
             switch filter {
-            case .user where app.isSystem: return false
-            case .system where !app.isSystem: return false
+            case .user where app.category != .user && app.category != .sideloaded: return false
+            case .troll where app.category != .trollStore: return false
+            case .system where app.category != .system: return false
             default: break
             }
             if search.isEmpty { return true }
@@ -170,51 +291,72 @@ struct AppManagerView: View {
         }
     }
 
+    private func count(for filter: Filter) -> Int {
+        switch filter {
+        case .user: return apps.filter { $0.category == .user || $0.category == .sideloaded }.count
+        case .troll: return apps.filter { $0.category == .trollStore }.count
+        case .system: return apps.filter { $0.category == .system }.count
+        case .all: return apps.count
+        }
+    }
+
     var body: some View {
         NavigationStack {
-            List(filtered) { app in
-                NavigationLink {
-                    AppDetailView(app: app)
-                } label: {
-                    HStack(spacing: 12) {
-                        if let icon = AppService.icon(bundleID: app.bundleID) {
-                            Image(uiImage: icon)
-                                .resizable()
-                                .frame(width: 40, height: 40)
-                                .clipShape(RoundedRectangle(cornerRadius: 9))
-                        } else {
-                            Image(systemName: "app.dashed")
-                                .font(.title2)
-                                .frame(width: 40, height: 40)
-                                .foregroundColor(.secondary)
-                        }
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(app.name).lineLimit(1)
-                            Text(app.bundleID)
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                                .lineLimit(1)
-                        }
-                        Spacer()
-                        Text(app.version)
-                            .font(.caption)
-                            .foregroundColor(.secondary)
+            VStack(spacing: 0) {
+                Picker("筛选", selection: $filter) {
+                    ForEach(Filter.allCases, id: \.self) {
+                        Text("\($0.rawValue) \(count(for: $0))").tag($0)
                     }
                 }
+                .pickerStyle(.segmented)
+                .padding(.horizontal)
+                .padding(.vertical, 8)
+
+                List(filtered) { app in
+                    NavigationLink {
+                        AppDetailView(app: app)
+                    } label: {
+                        HStack(spacing: 12) {
+                            if let icon = AppService.icon(bundleID: app.bundleID) {
+                                Image(uiImage: icon)
+                                    .resizable()
+                                    .frame(width: 40, height: 40)
+                                    .clipShape(RoundedRectangle(cornerRadius: 9))
+                            } else {
+                                Image(systemName: "app.dashed")
+                                    .font(.title2)
+                                    .frame(width: 40, height: 40)
+                                    .foregroundColor(.secondary)
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(app.name).lineLimit(1)
+                                    if app.category == .trollStore {
+                                        badge("巨魔", color: .orange)
+                                    } else if app.category == .sideloaded {
+                                        badge("侧载", color: .gray)
+                                    }
+                                }
+                                Text(app.bundleID)
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Text(app.version)
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                }
+                .listStyle(.plain)
             }
             .navigationTitle("应用管理")
             .searchable(text: $search, prompt: "名称或 Bundle ID")
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Picker("筛选", selection: $filter) {
-                        ForEach(Filter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(width: 170)
-                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
-                        reload()
+                        reload(showToast: true)
                     } label: {
                         Image(systemName: "arrow.clockwise")
                     }
@@ -235,31 +377,49 @@ struct AppManagerView: View {
                     .padding()
                 }
             }
-            .onAppear { if apps.isEmpty { reload() } }
+            .onAppear { reload(showToast: false) }
         }
     }
 
-    private func reload() {
-        loading = true
+    private func badge(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(.caption2.weight(.semibold))
+            .foregroundColor(.white)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(Capsule().fill(color))
+    }
+
+    private func reload(showToast: Bool) {
+        if apps.isEmpty { loading = true }
         DispatchQueue.global(qos: .userInitiated).async {
             let result = AppService.installedApps()
             DispatchQueue.main.async {
                 apps = result
                 loading = false
+                if showToast {
+                    ToastCenter.shared.show("已刷新 · 共 \(result.count) 个应用")
+                }
             }
         }
     }
 }
 
+// MARK: - Detail view
+
 struct AppDetailView: View {
     let app: InstalledApp
 
+    @Environment(\.dismiss) private var dismiss
     @State private var bundleSize: Int64?
     @State private var dataSize: Int64?
+    @State private var breakdown: [(String, Int64)] = []
     @State private var backups: [URL] = []
     @State private var busy = false
     @State private var message: String?
-    @State private var confirmClear = false
+    @State private var confirmClearCache = false
+    @State private var confirmClearData = false
+    @State private var confirmUninstall = false
     @State private var restoreTarget: URL?
     @State private var shareURL: URL?
 
@@ -278,17 +438,25 @@ struct AppDetailView: View {
                         Text("\(app.version) (\(app.build))")
                             .font(.subheadline)
                             .foregroundColor(.secondary)
-                        Text(app.isSystem ? "系统应用" : "用户应用")
+                        Text(app.category.rawValue)
                             .font(.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(app.category == .trollStore ? .orange : .secondary)
                     }
                 }
                 Button {
-                    if !AppService.openApp(bundleID: app.bundleID) {
+                    if AppService.openApp(bundleID: app.bundleID) {
+                        ToastCenter.shared.show("正在打开 \(app.name)")
+                    } else {
                         message = "打开失败"
                     }
                 } label: {
                     Label("打开应用", systemImage: "arrow.up.forward.app")
+                }
+                Button {
+                    let killed = AppService.killAppProcesses(app: app)
+                    ToastCenter.shared.show(killed > 0 ? "已结束 \(killed) 个进程" : "该应用没有运行中的进程")
+                } label: {
+                    Label("结束应用进程", systemImage: "stop.circle")
                 }
             }
 
@@ -296,12 +464,22 @@ struct AppDetailView: View {
                 InfoRow(label: "Bundle ID", value: app.bundleID, mono: true)
                 if !app.vendor.isEmpty { InfoRow(label: "开发者", value: app.vendor) }
                 if !app.teamID.isEmpty { InfoRow(label: "Team ID", value: app.teamID, mono: true) }
+                if !app.dsid.isEmpty { InfoRow(label: "App Store DSID", value: app.dsid, mono: true) }
+                if !app.signerIdentity.isEmpty { InfoRow(label: "签名者", value: app.signerIdentity) }
                 if !app.minimumSystemVersion.isEmpty {
                     InfoRow(label: "最低系统", value: "iOS \(app.minimumSystemVersion)")
                 }
                 if !app.sdkVersion.isEmpty { InfoRow(label: "SDK", value: app.sdkVersion) }
                 InfoRow(label: "本体大小", value: bundleSize.map(formatBytes) ?? "计算中…")
                 InfoRow(label: "数据大小", value: dataSize.map(formatBytes) ?? "计算中…")
+            }
+
+            if !breakdown.isEmpty {
+                Section("数据分项") {
+                    ForEach(breakdown, id: \.0) { item in
+                        InfoRow(label: item.0, value: formatBytes(item.1))
+                    }
+                }
             }
 
             Section("路径（点按复制）") {
@@ -311,13 +489,41 @@ struct AppDetailView: View {
                 if let url = app.dataContainerURL {
                     InfoRow(label: "数据容器", value: url.path, mono: true)
                 }
+                ForEach(app.groupContainers.keys.sorted(), id: \.self) { group in
+                    if let url = app.groupContainers[group] {
+                        InfoRow(label: group, value: url.path, mono: true)
+                    }
+                }
+            }
+
+            if !app.entitlements.isEmpty {
+                Section("Entitlements（\(app.entitlements.count)）") {
+                    ForEach(app.entitlements.keys.sorted(), id: \.self) { key in
+                        InfoRow(label: key, value: app.entitlements[key] ?? "", mono: true)
+                    }
+                }
+            }
+
+            Section("Info.plist") {
+                DisclosureGroup("查看全部键值") {
+                    ForEach(AppService.infoPlist(app: app), id: \.0) { item in
+                        InfoRow(label: item.0, value: item.1, mono: true)
+                    }
+                }
             }
 
             Section("数据操作") {
                 Button(role: .destructive) {
-                    confirmClear = true
+                    confirmClearCache = true
                 } label: {
                     Label("清理缓存", systemImage: "trash")
+                }
+                .disabled(app.dataContainerURL == nil || busy)
+
+                Button(role: .destructive) {
+                    confirmClearData = true
+                } label: {
+                    Label("清除全部数据（恢复刚安装状态）", systemImage: "eraser")
                 }
                 .disabled(app.dataContainerURL == nil || busy)
 
@@ -345,6 +551,19 @@ struct AppDetailView: View {
                 }
             }
 
+            if !app.isSystem {
+                Section {
+                    Button(role: .destructive) {
+                        confirmUninstall = true
+                    } label: {
+                        Label("彻底卸载", systemImage: "trash.slash")
+                    }
+                    .disabled(busy)
+                } footer: {
+                    Text("通过系统接口卸载，并清理 App Group 容器、偏好设置等残留。")
+                }
+            }
+
             if !backups.isEmpty {
                 Section("已有备份") {
                     ForEach(backups, id: \.self) { backup in
@@ -352,7 +571,7 @@ struct AppDetailView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(backup.lastPathComponent)
                                     .font(.system(.footnote, design: .monospaced))
-                                Text(formatBytes(directorySizeCached(backup)))
+                                Text(formatBytes(directorySize(backup)))
                                     .font(.caption)
                                     .foregroundColor(.secondary)
                             }
@@ -368,6 +587,7 @@ struct AppDetailView: View {
                             try? FileManager.default.removeItem(at: backups[index])
                         }
                         backups = AppService.listBackups(bundleID: app.bundleID)
+                        ToastCenter.shared.show("备份已删除")
                     }
                 }
             }
@@ -378,11 +598,24 @@ struct AppDetailView: View {
             backups = AppService.listBackups(bundleID: app.bundleID)
             computeSizes()
         }
-        .alert("清理缓存？", isPresented: $confirmClear) {
-            Button("取消", role: .cancel) {}
+        .confirmationDialog("清理缓存？", isPresented: $confirmClearCache, titleVisibility: .visible) {
             Button("清理", role: .destructive) { runClearCache() }
+            Button("取消", role: .cancel) {}
         } message: {
             Text("将删除 \(app.name) 的 Library/Caches 和 tmp。建议先在后台关闭该应用。")
+        }
+        .confirmationDialog("清除全部数据？", isPresented: $confirmClearData, titleVisibility: .visible) {
+            Button("清除", role: .destructive) { runClearAllData() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("\(app.name) 的全部数据将被删除，恢复到刚安装状态。此操作不可恢复，建议先备份。")
+        }
+        .confirmationDialog("彻底卸载 \(app.name)？", isPresented: $confirmUninstall, titleVisibility: .visible) {
+            Button("先备份数据再卸载") { runUninstall(backupFirst: true) }
+            Button("直接卸载", role: .destructive) { runUninstall(backupFirst: false) }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("应用本体和数据将被删除，并清理共享容器与偏好设置残留。")
         }
         .alert("恢复备份？", isPresented: Binding(
             get: { restoreTarget != nil },
@@ -412,20 +645,28 @@ struct AppDetailView: View {
         }
     }
 
-    private func directorySizeCached(_ url: URL) -> Int64 {
-        // Small enough for backup folders in practice; computed on demand.
-        directorySize(url)
-    }
-
     private func computeSizes() {
         let bundle = app.bundleURL
         let data = app.dataContainerURL
         DispatchQueue.global(qos: .utility).async {
             let b = bundle.map(directorySize)
             let d = data.map(directorySize)
+            var parts: [(String, Int64)] = []
+            if let data {
+                for (label, relative) in [
+                    ("Documents", "Documents"),
+                    ("Library", "Library"),
+                    ("Library/Caches", "Library/Caches"),
+                    ("tmp", "tmp"),
+                ] {
+                    let size = directorySize(data.appendingPathComponent(relative))
+                    if size > 0 { parts.append((label, size)) }
+                }
+            }
             DispatchQueue.main.async {
                 bundleSize = b
                 dataSize = d
+                breakdown = parts
             }
         }
     }
@@ -436,7 +677,20 @@ struct AppDetailView: View {
             let freed = AppService.clearCache(app: app)
             DispatchQueue.main.async {
                 busy = false
-                message = "缓存已清理，释放约 \(formatBytes(freed))"
+                ToastCenter.shared.show("缓存已清理 · 释放 \(formatBytes(freed))")
+                computeSizes()
+            }
+        }
+    }
+
+    private func runClearAllData() {
+        busy = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = AppService.killAppProcesses(app: app)
+            let freed = AppService.clearAllData(app: app)
+            DispatchQueue.main.async {
+                busy = false
+                ToastCenter.shared.show("数据已清除 · 释放 \(formatBytes(freed))")
                 computeSizes()
             }
         }
@@ -450,7 +704,7 @@ struct AppDetailView: View {
                 busy = false
                 backups = AppService.listBackups(bundleID: app.bundleID)
                 if let result {
-                    message = "备份完成：\(result.copied) 个文件，跳过 \(result.skipped) 个\n\(result.url.path)"
+                    ToastCenter.shared.show("备份完成 · \(result.copied) 个文件")
                     if shareAfter { shareURL = result.url }
                 } else {
                     message = "备份失败：找不到数据容器"
@@ -466,11 +720,38 @@ struct AppDetailView: View {
             DispatchQueue.main.async {
                 busy = false
                 if let result {
-                    message = "恢复完成：写入 \(result.copied) 个文件，跳过 \(result.skipped) 个"
+                    ToastCenter.shared.show("恢复完成 · 写入 \(result.copied) 个文件")
                 } else {
                     message = "恢复失败：找不到数据容器"
                 }
                 computeSizes()
+            }
+        }
+    }
+
+    private func runUninstall(backupFirst: Bool) {
+        busy = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            if backupFirst {
+                _ = AppService.backup(app: app)
+            }
+            _ = AppService.killAppProcesses(app: app)
+            let accepted = AppService.uninstallApp(bundleID: app.bundleID)
+            // Give installd a moment, then verify and clean leftovers.
+            Thread.sleep(forTimeInterval: 1.5)
+            let stillInstalled = AppService.installedApps().contains { $0.bundleID == app.bundleID }
+            let cleanup = AppService.cleanupLeftovers(app: app)
+            DispatchQueue.main.async {
+                busy = false
+                if accepted && !stillInstalled {
+                    ToastCenter.shared.show("已彻底卸载 \(app.name)")
+                    dismiss()
+                } else if !stillInstalled {
+                    ToastCenter.shared.show("\(app.name) 已卸载")
+                    dismiss()
+                } else {
+                    message = "卸载未生效（接口返回 \(accepted ? "成功" : "失败")，应用仍在）。残留清理：删除 \(cleanup.removed.count) 项，跳过 \(cleanup.skipped.count) 项。"
+                }
             }
         }
     }
