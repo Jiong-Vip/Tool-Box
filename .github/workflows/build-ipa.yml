@@ -10,7 +10,8 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-latest
+    # Intel runner: arm64 macOS queues are heavily congested; Intel is 4 CPU / 14 GB.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
