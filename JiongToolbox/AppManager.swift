@@ -423,6 +423,12 @@ struct AppManagerView: View {
 struct AppDetailView: View {
     let app: InstalledApp
 
+    /// TrollStore itself and this toolbox: never clear/uninstall/kill.
+    private var isProtectedApp: Bool {
+        app.bundleID.hasPrefix("com.opa334.")
+            || app.bundleID == Bundle.main.bundleIdentifier
+    }
+
     @Environment(\.dismiss) private var dismiss
     @State private var bundleSize: Int64?
     @State private var dataSize: Int64?
@@ -483,14 +489,14 @@ struct AppDetailView: View {
                 } label: {
                     Label("清理缓存", systemImage: "trash")
                 }
-                .disabled(app.dataContainerURL == nil || busy)
+                .disabled(app.dataContainerURL == nil || busy || isProtectedApp)
 
                 Button(role: .destructive) {
                     confirmClearData = true
                 } label: {
                     Label("清除全部数据（恢复刚安装状态）", systemImage: "eraser")
                 }
-                .disabled(app.dataContainerURL == nil || busy)
+                .disabled(app.dataContainerURL == nil || busy || isProtectedApp)
 
                 Button {
                     runBackup(shareAfter: false)
@@ -568,7 +574,7 @@ struct AppDetailView: View {
                 }
             }
 
-            if !app.isSystem {
+            if !app.isSystem && !isProtectedApp {
                 Section {
                     Button(role: .destructive) {
                         confirmUninstall = true
