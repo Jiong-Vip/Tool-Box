@@ -28,6 +28,11 @@ struct InstalledApp: Identifiable, Hashable {
     var id: String { bundleID }
     var isSystem: Bool { type.lowercased() != "user" }
 
+    /// TrollStore itself / this toolbox: never uninstall or clear.
+    var isProtected: Bool {
+        bundleID.hasPrefix("com.opa334.") || bundleID == Bundle.main.bundleIdentifier
+    }
+
     var category: AppCategory {
         // TrollStore registers its apps as applicationType "System" with a
         // non-Apple bundle ID (same rule TrollFools uses). Apple preinstalled
