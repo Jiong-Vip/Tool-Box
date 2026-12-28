@@ -92,7 +92,6 @@ struct StorageAnalysisView: View {
                 }
             }
         }
-        .glassBackground()
         .navigationTitle("存储分析")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
