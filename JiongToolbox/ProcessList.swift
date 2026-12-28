@@ -1,5 +1,11 @@
 import SwiftUI
 
+struct OwnerInfo: Hashable {
+    let bundleID: String
+    let name: String
+    let category: AppCategory
+}
+
 struct ProcessInfoItem: Identifiable {
     let pid: Int32
     let ppid: Int32
@@ -11,7 +17,7 @@ struct ProcessInfoItem: Identifiable {
     let cpuTime: UInt64 // nanoseconds user+system
     let startTime: Date
     var cpuPercent: Double = 0
-    var ownerApp: InstalledApp?
+    var ownerApp: OwnerInfo?
     var systemNote: String?
 
     var id: Int32 { pid }
@@ -32,7 +38,7 @@ struct ProcessInfoItem: Identifiable {
         case 1: return "空闲"
         case 2: return "运行"
         case 3: return "睡眠"
-        case 4: return "停止"
+        case 4: return "已冻结"
         case 5: return "僵尸"
         default: return "状态 \(status)"
         }
@@ -128,14 +134,14 @@ final class ProcessViewModel: ObservableObject {
     private var previousCPU: [Int32: UInt64] = [:]
     private var previousDate: Date?
     private var timer: Timer?
-    private var appsByBundlePath: [(path: String, app: InstalledApp)] = []
+    private var appsByBundlePath: [(path: String, app: OwnerInfo)] = []
 
     func start() {
         DispatchQueue.global(qos: .userInitiated).async {
             let apps = AppService.installedApps()
-            let pairs = apps.compactMap { app -> (String, InstalledApp)? in
+            let pairs = apps.compactMap { app -> (String, OwnerInfo)? in
                 guard let path = app.bundleURL?.path else { return nil }
-                return (path, app)
+                return (path, OwnerInfo(bundleID: app.bundleID, name: app.name, category: app.category))
             }
             .sorted { $0.0.count > $1.0.count }
             DispatchQueue.main.async {
@@ -206,6 +212,10 @@ struct ProcessListView: View {
     @State private var sort: Sort = .cpu
     @State private var filter: Filter = .all
     @State private var selected: ProcessInfoItem?
+    @State private var selecting = false
+    @State private var selectedPIDs: Set<Int32> = []
+    @State private var confirmBatchKill = false
+    @State private var confirmCleanup = false
 
     enum Sort: String, CaseIterable {
         case cpu = "CPU↓"
@@ -246,6 +256,63 @@ struct ProcessListView: View {
 
     private var appCount: Int { model.processes.filter { $0.isAppProcess }.count }
 
+    private var backgroundAppProcesses: [ProcessInfoItem] {
+        model.processes.filter {
+            $0.isAppProcess && $0.pid != ProcessInfo.processInfo.processIdentifier
+        }
+    }
+
+    private var backgroundAppMemory: Int64 {
+        backgroundAppProcesses.reduce(0) { $0 + $1.residentSize }
+    }
+
+    private var selectedMemory: Int64 {
+        model.processes.filter { selectedPIDs.contains($0.pid) }.reduce(0) { $0 + $1.residentSize }
+    }
+
+    private var batchBar: some View {
+        HStack(spacing: 14) {
+            Text("已选 \(selectedPIDs.count) · \(formatBytes(selectedMemory))")
+                .font(.footnote.weight(.medium))
+            Spacer()
+            Button("冻结") { batchSignal(17, verb: "冻结") }
+                .disabled(selectedPIDs.isEmpty)
+            Button("解冻") { batchSignal(19, verb: "解冻") }
+                .disabled(selectedPIDs.isEmpty)
+            Button("结束", role: .destructive) { confirmBatchKill = true }
+                .disabled(selectedPIDs.isEmpty)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(.ultraThinMaterial)
+    }
+
+    private func batchSignal(_ signal: Int32, verb: String) {
+        var done = 0
+        var failed = 0
+        for pid in selectedPIDs where pid > 1 && pid != ProcessInfo.processInfo.processIdentifier {
+            var error: NSString?
+            if JTKillProcess(pid, signal, &error) { done += 1 } else { failed += 1 }
+        }
+        ToastCenter.shared.show(failed == 0 ? "已\(verb) \(done) 个进程" : "\(verb) \(done) 个，失败 \(failed) 个")
+        if signal == 15 {
+            selectedPIDs.removeAll()
+            selecting = false
+        }
+        model.refresh()
+    }
+
+    private func cleanupBackgroundApps() {
+        var done = 0
+        var failed = 0
+        for proc in backgroundAppProcesses {
+            var error: NSString?
+            if JTKillProcess(proc.pid, 15, &error) { done += 1 } else { failed += 1 }
+        }
+        ToastCenter.shared.show(failed == 0 ? "已清理 \(done) 个后台应用" : "清理 \(done) 个，失败 \(failed) 个")
+        model.refresh()
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -260,9 +327,22 @@ struct ProcessListView: View {
 
                 List(filtered) { proc in
                     Button {
-                        selected = proc
+                        if selecting {
+                            if selectedPIDs.contains(proc.pid) {
+                                selectedPIDs.remove(proc.pid)
+                            } else {
+                                selectedPIDs.insert(proc.pid)
+                            }
+                        } else {
+                            selected = proc
+                        }
                     } label: {
                         HStack(spacing: 10) {
+                            if selecting {
+                                Image(systemName: selectedPIDs.contains(proc.pid) ? "checkmark.circle.fill" : "circle")
+                                    .foregroundColor(selectedPIDs.contains(proc.pid) ? .teal : .secondary)
+                                    .font(.title3)
+                            }
                             ownerIcon(proc)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(proc.name.isEmpty ? "(无名)" : proc.name)
@@ -287,6 +367,11 @@ struct ProcessListView: View {
                     .buttonStyle(.plain)
                 }
                 .listStyle(.plain)
+                .safeAreaInset(edge: .bottom) {
+                    if selecting {
+                        batchBar
+                    }
+                }
             }
             .navigationTitle("进程（\(model.processes.count)）")
             .searchable(text: $search, prompt: "名称、PID、应用或路径")
@@ -300,6 +385,21 @@ struct ProcessListView: View {
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     HStack(spacing: 12) {
+                        Menu {
+                            Button {
+                                confirmCleanup = true
+                            } label: {
+                                Label("一键清理后台应用", systemImage: "wind")
+                            }
+                            Button {
+                                selecting.toggle()
+                                if !selecting { selectedPIDs.removeAll() }
+                            } label: {
+                                Label(selecting ? "退出多选" : "多选处理", systemImage: "checklist")
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
                         Button {
                             model.refresh(showToast: true)
                         } label: {
@@ -311,6 +411,16 @@ struct ProcessListView: View {
                         .toggleStyle(.button)
                     }
                 }
+            }
+            .confirmationDialog("结束选中的 \(selectedPIDs.count) 个进程？", isPresented: $confirmBatchKill, titleVisibility: .visible) {
+                Button("结束", role: .destructive) { batchSignal(15, verb: "结束") }
+                Button("取消", role: .cancel) {}
+            }
+            .confirmationDialog("一键清理后台应用？", isPresented: $confirmCleanup, titleVisibility: .visible) {
+                Button("清理", role: .destructive) { cleanupBackgroundApps() }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("将结束除本应用外的全部应用进程（\(backgroundAppProcesses.count) 个，占用约 \(formatBytes(backgroundAppMemory))）。说明：iOS 后台应用内存多为挂起缓存，系统内存紧张时会自动回收，清理后重新打开应用会稍慢。")
             }
             .onAppear { model.start() }
             .onDisappear { model.stop() }
@@ -373,6 +483,20 @@ struct ProcessDetailView: View {
 
                 Section {
                     Button {
+                        signalDirect(17, verb: "冻结")
+                    } label: {
+                        Label("冻结进程（SIGSTOP）", systemImage: "pause.circle")
+                    }
+                    .disabled(isProtected || proc.status == 4)
+
+                    Button {
+                        signalDirect(19, verb: "解冻")
+                    } label: {
+                        Label("解冻进程（SIGCONT）", systemImage: "play.circle")
+                    }
+                    .disabled(isProtected || proc.status != 4)
+
+                    Button {
                         confirmSignal = 15 // SIGTERM
                     } label: {
                         Label("结束进程（SIGTERM）", systemImage: "stop.circle")
@@ -424,6 +548,17 @@ struct ProcessDetailView: View {
             } message: {
                 Text(message ?? "")
             }
+        }
+    }
+
+    private func signalDirect(_ signal: Int32, verb: String) {
+        var error: NSString?
+        if JTKillProcess(proc.pid, signal, &error) {
+            ToastCenter.shared.show("已\(verb) \(proc.name)")
+            onKilled()
+            dismiss()
+        } else {
+            message = "\(verb)失败：\(error as String? ?? "未知错误")"
         }
     }
 
