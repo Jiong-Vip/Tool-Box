@@ -3,11 +3,11 @@
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 
-@interface LSApplicationWorkspace : NSObject
-+ (instancetype)defaultWorkspace;
-- (BOOL)uninstallApplication:(NSString *)bundleID withOptions:(id)options;
-- (BOOL)unregisterApplication:(NSURL *)url;
-@end
+// LSApplicationWorkspace is in a private framework; resolve dynamically.
+static id defaultWorkspace(void) {
+    Class cls = NSClassFromString(@"LSApplicationWorkspace");
+    return [cls performSelector:@selector(defaultWorkspace)];
+}
 
 static BOOL hasPrefix(NSString *path, NSString *prefix) {
     return [path hasPrefix:prefix] && ![path containsString:@".."];
@@ -40,12 +40,16 @@ int main(int argc, char *argv[]) {
             }
         }
 
-        LSApplicationWorkspace *ws = [LSApplicationWorkspace defaultWorkspace];
-        if ([ws uninstallApplication:bundleID withOptions:nil]) return 0;
+        id ws = defaultWorkspace();
+        BOOL (*uninstallFn)(id, SEL, NSString *, id) =
+            (BOOL (*)(id, SEL, NSString *, id))[ws methodForSelector:@selector(uninstallApplication:withOptions:)];
+        if (uninstallFn && uninstallFn(ws, @selector(uninstallApplication:withOptions:), bundleID, nil)) return 0;
 
         NSString *container = [bundlePath stringByDeletingLastPathComponent];
         if (![fm removeItemAtPath:container error:nil]) return 5;
-        [ws unregisterApplication:[NSURL fileURLWithPath:bundlePath]];
+        BOOL (*unregisterFn)(id, SEL, NSURL *) =
+            (BOOL (*)(id, SEL, NSURL *))[ws methodForSelector:@selector(unregisterApplication:)];
+        if (unregisterFn) unregisterFn(ws, @selector(unregisterApplication:), [NSURL fileURLWithPath:bundlePath]);
         return 0;
     }
 }
