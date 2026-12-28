@@ -19,7 +19,7 @@ targets:
       path: JiongToolbox/Info.plist
       properties:
         CFBundleDisplayName: 系统工具箱
-        CFBundleShortVersionString: "1.2.0"
+        CFBundleShortVersionString: "1.2.1"
         CFBundleVersion: "3"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
@@ -32,7 +32,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.jiong.toolbox
         PRODUCT_NAME: JiongToolbox
-        MARKETING_VERSION: "1.2.0"
+        MARKETING_VERSION: "1.2.1"
         CURRENT_PROJECT_VERSION: "3"
         SWIFT_VERSION: "5.9"
         TARGETED_DEVICE_FAMILY: "1"
