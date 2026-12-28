@@ -117,6 +117,15 @@ enum AppService {
               let bundleURL = app.bundleURL,
               bundleURL.path.hasPrefix("/var/containers/Bundle/Application/")
         else { return false }
+        // Root helper does the real work (bundle containers are owned by
+        // _installd); fall back to in-process attempts if it is unavailable.
+        var helperArgs = ["uninstall", app.bundleID, bundleURL.path,
+                          app.dataContainerURL?.path ?? "-"]
+        helperArgs += groupContainers.values.map(\.path)
+        if JTSpawnRootHelper(helperArgs) == 0 {
+            return true
+        }
+
         let fm = FileManager.default
 
         if let data = app.dataContainerURL,
