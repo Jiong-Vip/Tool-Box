@@ -11,8 +11,21 @@ struct ProcessInfoItem: Identifiable {
     let cpuTime: UInt64 // nanoseconds user+system
     let startTime: Date
     var cpuPercent: Double = 0
+    var ownerApp: InstalledApp?
+    var systemNote: String?
 
     var id: Int32 { pid }
+    var isAppProcess: Bool { ownerApp != nil }
+
+    var ownerText: String {
+        if let app = ownerApp {
+            return app.category == .trollStore ? "\(app.name) · 巨魔" : app.name
+        }
+        if let note = systemNote {
+            return "系统 · \(note)"
+        }
+        return uid == 0 ? "系统 · root" : "系统"
+    }
 
     var statusText: String {
         switch status {
@@ -34,6 +47,80 @@ struct ProcessInfoItem: Identifiable {
     }
 }
 
+/// Well-known system daemons with a short Chinese description.
+let systemDaemonNotes: [String: String] = [
+    "launchd": "系统启动与服务管理",
+    "SpringBoard": "桌面与主屏幕",
+    "backboardd": "触摸与显示合成",
+    "mediaserverd": "音频服务",
+    "audiomxd": "音频路由",
+    "locationd": "定位服务",
+    "CommCenter": "基带与蜂窝",
+    "securityd": "钥匙串与安全",
+    "installd": "应用安装",
+    "lsd": "LaunchServices 数据库",
+    "nsurlsessiond": "后台网络传输",
+    "nsurlstoraged": "网络缓存",
+    "apsd": "推送通知",
+    "notificationd": "通知中心",
+    "usernotificationsd": "通知投递",
+    "cloudd": "iCloud 同步",
+    "bird": "iCloud Drive",
+    "fileproviderd": "文件提供者",
+    "photoanalysisd": "照片分析",
+    "mediaanalysisd": "媒体分析",
+    "searchd": "Spotlight 索引",
+    "spotlightd": "Spotlight",
+    "duetexpertd": "智能调度",
+    "dasd": "后台任务调度",
+    "powerd": "电源管理",
+    "thermalmonitord": "温度监控",
+    "bluetoothd": "蓝牙",
+    "wifid": "Wi-Fi",
+    "mDNSResponder": "Bonjour / DNS",
+    "configd": "网络配置",
+    "symptomsd": "网络诊断",
+    "networkserviceproxy": "网络代理",
+    "trustd": "证书信任",
+    "ocspd": "证书状态",
+    "keybagd": "数据保护密钥",
+    "MobileGestaltHelper": "设备信息",
+    "lockdownd": "设备配对与激活",
+    "usbmuxd": "USB 多路复用",
+    "debugserver": "调试服务",
+    "amfid": "代码签名校验",
+    "sandboxd": "沙盒日志",
+    "tccd": "隐私权限",
+    "runningboardd": "应用生命周期",
+    "assertiond": "后台断言",
+    "frontboardd": "前台应用管理",
+    "siriknowledged": "Siri 知识",
+    "assistantd": "Siri",
+    "parsecd": "搜索建议",
+    "suggestd": "建议服务",
+    "healthd": "健康数据",
+    "mediasetupd": "媒体设置",
+    "itunesstored": "App Store 购买",
+    "appstored": "App Store",
+    "storekitd": "StoreKit",
+    "PassbookUIService": "钱包界面",
+    "walletd": "钱包",
+    "nfcd": "NFC",
+    "identityservicesd": "iMessage 身份",
+    "imagent": "iMessage",
+    "callservicesd": "通话服务",
+    "telephonyutilities": "电话工具",
+    "voiced": "语音",
+    "geod": "地图服务",
+    "routined": "常去地点",
+    "contextstored": "上下文存储",
+    "biomesyncd": "Biome 同步",
+    "gamecontrollerd": "游戏手柄",
+    "accessoryd": "配件",
+    "iapd": "外设协议",
+    "kernel_task": "内核",
+]
+
 final class ProcessViewModel: ObservableObject {
     @Published var processes: [ProcessInfoItem] = []
     @Published var autoRefresh = true
@@ -41,9 +128,23 @@ final class ProcessViewModel: ObservableObject {
     private var previousCPU: [Int32: UInt64] = [:]
     private var previousDate: Date?
     private var timer: Timer?
+    private var appsByBundlePath: [(path: String, app: InstalledApp)] = []
 
     func start() {
-        refresh()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let apps = AppService.installedApps()
+            let pairs = apps.compactMap { app -> (String, InstalledApp)? in
+                guard let path = app.bundleURL?.path else { return nil }
+                return (path, app)
+            }
+            .sorted { $0.0.count > $1.0.count }
+            DispatchQueue.main.async {
+                self.appsByBundlePath = pairs
+                self.refresh()
+                // Second sample shortly after so CPU% is meaningful immediately.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { self.refresh() }
+            }
+        }
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             guard let self, self.autoRefresh else { return }
@@ -56,7 +157,7 @@ final class ProcessViewModel: ObservableObject {
         timer = nil
     }
 
-    func refresh() {
+    func refresh(showToast: Bool = false) {
         DispatchQueue.global(qos: .userInitiated).async {
             let raw = JTProcessList()
             let now = Date()
@@ -69,23 +170,31 @@ final class ProcessViewModel: ObservableObject {
                     if elapsed > 0, let prev = self.previousCPU[pid], cpuTime >= prev {
                         percent = Double(cpuTime - prev) / 1_000_000_000.0 / elapsed * 100.0
                     }
+                    let name = dict["name"] as? String ?? ""
+                    let path = dict["path"] as? String ?? ""
+                    let owner = self.appsByBundlePath.first { path.hasPrefix($0.path) }?.app
                     return ProcessInfoItem(
                         pid: pid,
                         ppid: (dict["ppid"] as? NSNumber)?.int32Value ?? 0,
                         uid: (dict["uid"] as? NSNumber)?.uint32Value ?? 0,
                         status: (dict["status"] as? NSNumber)?.int32Value ?? 0,
-                        name: dict["name"] as? String ?? "",
-                        path: dict["path"] as? String ?? "",
+                        name: name,
+                        path: path,
                         residentSize: (dict["residentSize"] as? NSNumber)?.int64Value ?? 0,
                         cpuTime: cpuTime,
                         startTime: Date(timeIntervalSince1970: (dict["startTime"] as? NSNumber)?.doubleValue ?? 0),
-                        cpuPercent: min(percent, 999)
+                        cpuPercent: min(percent, 999),
+                        ownerApp: owner,
+                        systemNote: owner == nil ? systemDaemonNotes[name] : nil
                     )
                 }
                 items.sort { $0.cpuPercent > $1.cpuPercent }
                 self.previousCPU = Dictionary(uniqueKeysWithValues: items.map { ($0.pid, $0.cpuTime) })
                 self.previousDate = now
                 self.processes = items
+                if showToast {
+                    ToastCenter.shared.show("已刷新 · 共 \(items.count) 个进程")
+                }
             }
         }
     }
@@ -95,76 +204,112 @@ struct ProcessListView: View {
     @StateObject private var model = ProcessViewModel()
     @State private var search = ""
     @State private var sort: Sort = .cpu
+    @State private var filter: Filter = .all
     @State private var selected: ProcessInfoItem?
 
     enum Sort: String, CaseIterable {
-        case cpu = "CPU"
-        case memory = "内存"
+        case cpu = "CPU↓"
+        case memory = "内存↓"
         case name = "名称"
-        case pid = "PID"
+        case pid = "PID↓"
+    }
+
+    enum Filter: String, CaseIterable {
+        case all = "全部"
+        case apps = "应用"
+        case system = "系统"
     }
 
     private var filtered: [ProcessInfoItem] {
         var list = model.processes
+        switch filter {
+        case .apps: list = list.filter { $0.isAppProcess }
+        case .system: list = list.filter { !$0.isAppProcess }
+        case .all: break
+        }
         if !search.isEmpty {
             list = list.filter {
                 $0.name.localizedCaseInsensitiveContains(search)
                     || String($0.pid) == search
                     || $0.path.localizedCaseInsensitiveContains(search)
+                    || $0.ownerText.localizedCaseInsensitiveContains(search)
             }
         }
         switch sort {
         case .cpu: list.sort { $0.cpuPercent > $1.cpuPercent }
         case .memory: list.sort { $0.residentSize > $1.residentSize }
         case .name: list.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        case .pid: list.sort { $0.pid < $1.pid }
+        case .pid: list.sort { $0.pid > $1.pid }
         }
         return list
     }
 
+    private var appCount: Int { model.processes.filter { $0.isAppProcess }.count }
+
     var body: some View {
         NavigationStack {
-            List(filtered) { proc in
-                Button {
-                    selected = proc
-                } label: {
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(proc.name.isEmpty ? "(无名)" : proc.name)
-                                .foregroundColor(.primary)
-                                .lineLimit(1)
-                            Text("PID \(proc.pid) · \(proc.userText) · \(proc.statusText)")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                        }
-                        Spacer()
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text(String(format: "%.1f%%", proc.cpuPercent))
-                                .font(.system(.footnote, design: .monospaced))
-                                .foregroundColor(proc.cpuPercent > 50 ? .red : .primary)
-                            Text(proc.residentSize > 0 ? formatBytes(proc.residentSize) : "—")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
+            VStack(spacing: 0) {
+                Picker("筛选", selection: $filter) {
+                    Text("全部 \(model.processes.count)").tag(Filter.all)
+                    Text("应用 \(appCount)").tag(Filter.apps)
+                    Text("系统 \(model.processes.count - appCount)").tag(Filter.system)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal)
+                .padding(.vertical, 8)
+
+                List(filtered) { proc in
+                    Button {
+                        selected = proc
+                    } label: {
+                        HStack(spacing: 10) {
+                            ownerIcon(proc)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(proc.name.isEmpty ? "(无名)" : proc.name)
+                                    .foregroundColor(.primary)
+                                    .lineLimit(1)
+                                Text("\(proc.ownerText) · PID \(proc.pid) · \(proc.statusText)")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text(String(format: "%.1f%%", proc.cpuPercent))
+                                    .font(.system(.footnote, design: .monospaced))
+                                    .foregroundColor(proc.cpuPercent > 50 ? .red : .primary)
+                                Text(proc.residentSize > 0 ? formatBytes(proc.residentSize) : "—")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
                         }
                     }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
+                .listStyle(.plain)
             }
             .navigationTitle("进程（\(model.processes.count)）")
-            .searchable(text: $search, prompt: "名称、PID 或路径")
+            .searchable(text: $search, prompt: "名称、PID、应用或路径")
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Picker("排序", selection: $sort) {
                         ForEach(Sort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
                     .pickerStyle(.segmented)
-                    .frame(width: 210)
+                    .frame(width: 220)
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Toggle(isOn: $model.autoRefresh) {
-                        Image(systemName: "arrow.triangle.2.circlepath")
+                    HStack(spacing: 12) {
+                        Button {
+                            model.refresh(showToast: true)
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        Toggle(isOn: $model.autoRefresh) {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                        }
+                        .toggleStyle(.button)
                     }
-                    .toggleStyle(.button)
                 }
             }
             .onAppear { model.start() }
@@ -174,6 +319,21 @@ struct ProcessListView: View {
                     model.refresh()
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func ownerIcon(_ proc: ProcessInfoItem) -> some View {
+        if let app = proc.ownerApp, let icon = AppService.icon(bundleID: app.bundleID) {
+            Image(uiImage: icon)
+                .resizable()
+                .frame(width: 32, height: 32)
+                .clipShape(RoundedRectangle(cornerRadius: 7))
+        } else {
+            Image(systemName: proc.isAppProcess ? "app" : "gearshape")
+                .font(.title3)
+                .frame(width: 32, height: 32)
+                .foregroundColor(.secondary)
         }
     }
 }
@@ -195,6 +355,10 @@ struct ProcessDetailView: View {
             List {
                 Section("信息") {
                     InfoRow(label: "名称", value: proc.name)
+                    InfoRow(label: "归属", value: proc.ownerText)
+                    if let app = proc.ownerApp {
+                        InfoRow(label: "Bundle ID", value: app.bundleID, mono: true)
+                    }
                     InfoRow(label: "PID", value: String(proc.pid), mono: true)
                     InfoRow(label: "父进程 PPID", value: String(proc.ppid), mono: true)
                     InfoRow(label: "用户", value: proc.userText)
@@ -266,6 +430,7 @@ struct ProcessDetailView: View {
     private func kill(_ signal: Int32) {
         var error: NSString?
         if JTKillProcess(proc.pid, signal, &error) {
+            ToastCenter.shared.show("已结束 \(proc.name)（PID \(proc.pid)）")
             onKilled()
             dismiss()
         } else {
