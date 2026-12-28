@@ -108,7 +108,50 @@ enum AppService {
 
     /// System uninstall via LSApplicationWorkspace. Returns true if the API
     /// accepted the request; caller should verify the app is gone afterwards.
-    static func uninstallApp(bundleID: String) -> Bool {
+    /// TrollStore-style uninstall: delete data/group containers, try the
+    /// system uninstall, and if that fails (it does for TrollStore apps and
+    /// from our privilege level generally) delete the bundle container and
+    /// unregister the app. Only ever touches /var/containers paths.
+    static func uninstallApp(app: InstalledApp, groupContainers: [String: URL]) -> Bool {
+        guard app.category != .system, !app.isProtected,
+              let bundleURL = app.bundleURL,
+              bundleURL.path.hasPrefix("/var/containers/Bundle/Application/")
+        else { return false }
+        let fm = FileManager.default
+
+        if let data = app.dataContainerURL,
+           data.path.hasPrefix("/var/mobile/Containers/Data/Application/") {
+            try? fm.removeItem(at: data)
+        }
+        for url in groupContainers.values
+        where url.path.hasPrefix("/var/mobile/Containers/Shared/AppGroup/") {
+            try? fm.removeItem(at: url)
+        }
+
+        if systemUninstall(bundleID: app.bundleID) {
+            return true
+        }
+
+        // Custom method: remove bundle container, then unregister.
+        let container = bundleURL.deletingLastPathComponent()
+        do {
+            try fm.removeItem(at: container)
+        } catch {
+            return false
+        }
+        if let ws = workspace() {
+            let sel = NSSelectorFromString("unregisterApplication:")
+            if ws.responds(to: sel),
+               let method = class_getInstanceMethod(type(of: ws), sel) {
+                typealias UnregisterFunc = @convention(c) (AnyObject, Selector, NSURL) -> Bool
+                let fn = unsafeBitCast(method_getImplementation(method), to: UnregisterFunc.self)
+                _ = fn(ws, sel, bundleURL as NSURL)
+            }
+        }
+        return true
+    }
+
+    private static func systemUninstall(bundleID: String) -> Bool {
         guard let ws = workspace() else { return false }
         let sel = NSSelectorFromString("uninstallApplication:withOptions:")
         guard ws.responds(to: sel),
@@ -358,7 +401,7 @@ struct AppManagerView: View {
         DispatchQueue.global(qos: .userInitiated).async {
             _ = AppService.killAppProcesses(app: app)
             let groups = AppService.detailExtras(bundleID: app.bundleID).groups
-            let accepted = AppService.uninstallApp(bundleID: app.bundleID)
+            let accepted = AppService.uninstallApp(app: app, groupContainers: groups)
             Thread.sleep(forTimeInterval: 1.5)
             let stillThere = AppService.installedApps().contains { $0.bundleID == app.bundleID }
             let cleanup = AppService.cleanupLeftovers(app: app, groupContainers: groups)
@@ -839,7 +882,7 @@ struct AppDetailView: View {
                 _ = AppService.backup(app: app)
             }
             _ = AppService.killAppProcesses(app: app)
-            let accepted = AppService.uninstallApp(bundleID: app.bundleID)
+            let accepted = AppService.uninstallApp(app: app, groupContainers: groups)
             // Give installd a moment, then verify and clean leftovers.
             Thread.sleep(forTimeInterval: 1.5)
             let stillInstalled = AppService.installedApps().contains { $0.bundleID == app.bundleID }
