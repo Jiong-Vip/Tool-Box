@@ -398,6 +398,7 @@ struct ProcessListView: View {
                     .buttonStyle(.plain)
                 }
                 .listStyle(.plain)
+                .glassBackground()
                 .safeAreaInset(edge: .bottom) {
                     if selecting {
                         batchBar
