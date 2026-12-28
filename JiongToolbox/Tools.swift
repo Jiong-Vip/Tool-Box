@@ -1,6 +1,5 @@
 import SwiftUI
 import UIKit
-import UserNotifications
 
 struct ToolsView: View {
     var body: some View {
@@ -67,7 +66,6 @@ struct QuickActionsView: View {
         case respring = "Respring"
         case logout = "注销"
         case userspace = "重启用户空间"
-        case audio = "重启音频服务"
         var id: String { rawValue }
 
         var detail: String {
@@ -78,8 +76,6 @@ struct QuickActionsView: View {
                 return "重启 backboardd（触摸与显示服务），效果类似注销后重新登录，屏幕会黑一下。"
             case .userspace:
                 return "通过 launchctl 重启全部用户空间服务，比 Respring 更彻底。无 root 时可能因权限不足失败，失败会如实提示。"
-            case .audio:
-                return "重启 mediaserverd，解决无声、音频路由异常等问题，正在播放的声音会中断。"
             }
         }
     }
@@ -93,37 +89,6 @@ struct QuickActionsView: View {
                           subtitle: "重启 backboardd，回到锁屏")
                 actionRow(.userspace, icon: "power",
                           subtitle: "launchctl reboot userspace")
-            }
-
-            Section("清理") {
-                Button {
-                    clearBadge()
-                } label: {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("一键清角标").foregroundColor(.primary)
-                            Text("清除本应用角标与已送达通知（系统不允许清其他应用角标）")
-                                .font(.caption).foregroundColor(.secondary)
-                        }
-                    } icon: {
-                        Image(systemName: "bell.slash")
-                    }
-                }
-                Button {
-                    clearOwnCache()
-                } label: {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("清理本应用缓存").foregroundColor(.primary)
-                            Text("删除系统工具箱自身的缓存与临时文件")
-                                .font(.caption).foregroundColor(.secondary)
-                        }
-                    } icon: {
-                        Image(systemName: "trash")
-                    }
-                }
-                actionRow(.audio, icon: "speaker.wave.2",
-                          subtitle: "重启 mediaserverd 音频服务")
             }
 
             if busy {
@@ -190,12 +155,6 @@ struct QuickActionsView: View {
             } else {
                 message = "注销失败：找不到 backboardd 或权限不足"
             }
-        case .audio:
-            if QuickAction.killProcess(named: "mediaserverd") {
-                ToastCenter.shared.show("音频服务已重启")
-            } else {
-                message = "重启音频失败：找不到 mediaserverd 或权限不足"
-            }
         case .userspace:
             busy = true
             DispatchQueue.global(qos: .userInitiated).async {
@@ -213,28 +172,4 @@ struct QuickActionsView: View {
     }
 
 
-    private func clearBadge() {
-        UIApplication.shared.applicationIconBadgeNumber = 0
-        let center = UNUserNotificationCenter.current()
-        center.removeAllDeliveredNotifications()
-        center.setBadgeCount(0) { _ in }
-        ToastCenter.shared.show("角标已清除")
-    }
-
-    private func clearOwnCache() {
-        let fm = FileManager.default
-        var freed: Int64 = 0
-        if let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask).first {
-            freed += directorySize(caches)
-            if let items = try? fm.contentsOfDirectory(at: caches, includingPropertiesForKeys: nil) {
-                for item in items { try? fm.removeItem(at: item) }
-            }
-        }
-        let tmp = URL(fileURLWithPath: NSTemporaryDirectory())
-        freed += directorySize(tmp)
-        if let items = try? fm.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil) {
-            for item in items { try? fm.removeItem(at: item) }
-        }
-        ToastCenter.shared.show("缓存已清理 · 释放 \(formatBytes(freed))")
-    }
 }
