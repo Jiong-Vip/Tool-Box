@@ -18,4 +18,7 @@ BOOL JTKillProcess(int pid, int signal, NSString *_Nullable *_Nullable errorMess
 NSString *_Nullable JTSysctlString(NSString *name);
 long long JTSysctlInt64(NSString *name);
 
+/// boot-nonce (generator) from IODeviceTree:/chosen as lowercase hex, nil if unreadable.
+NSString *_Nullable JTBootNonceHex(void);
+
 NS_ASSUME_NONNULL_END
