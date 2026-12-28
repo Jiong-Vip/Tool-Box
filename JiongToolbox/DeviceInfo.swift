@@ -15,6 +15,7 @@ struct DeviceInfoView: View {
                     }
                 }
             }
+            .glassBackground()
             .navigationTitle("设备信息")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
