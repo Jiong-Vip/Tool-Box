@@ -39,8 +39,7 @@ struct BatteryView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            List {
+        List {
                 Section {
                     VStack(spacing: 14) {
                         ZStack {
@@ -151,10 +150,9 @@ struct BatteryView: View {
                     refresh()
                 }
             }
-            .onDisappear {
-                timer?.invalidate()
-                timer = nil
-            }
+        .onDisappear {
+            timer?.invalidate()
+            timer = nil
         }
     }
 
