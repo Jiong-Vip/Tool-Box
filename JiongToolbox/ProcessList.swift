@@ -1,5 +1,13 @@
 import SwiftUI
 
+/// Critical system processes that must never be killed/frozen from the
+/// process list or batch actions (quick actions handle SpringBoard etc.
+/// explicitly, with confirmation).
+let protectedProcessNames: Set<String> = [
+    "launchd", "SpringBoard", "backboardd", "mediaserverd",
+    "installd", "lsd", "runningboardd", "FrontBoard", "kernel_task",
+]
+
 struct OwnerInfo: Hashable {
     let bundleID: String
     let name: String
@@ -258,7 +266,9 @@ struct ProcessListView: View {
 
     private var backgroundAppProcesses: [ProcessInfoItem] {
         model.processes.filter {
-            $0.isAppProcess && $0.pid != ProcessInfo.processInfo.processIdentifier
+            $0.isAppProcess
+                && $0.pid != ProcessInfo.processInfo.processIdentifier
+                && !($0.ownerApp?.bundleID.hasPrefix("com.opa334.") ?? false)
         }
     }
 
@@ -290,7 +300,13 @@ struct ProcessListView: View {
     private func batchSignal(_ signal: Int32, verb: String) {
         var done = 0
         var failed = 0
-        for pid in selectedPIDs where pid > 1 && pid != ProcessInfo.processInfo.processIdentifier {
+        let protectedPIDs = Set(model.processes.filter {
+            protectedProcessNames.contains($0.name)
+                || ($0.ownerApp?.bundleID.hasPrefix("com.opa334.") ?? false)
+        }.map(\.pid))
+        for pid in selectedPIDs where pid > 1
+            && pid != ProcessInfo.processInfo.processIdentifier
+            && !protectedPIDs.contains(pid) {
             var error: NSString?
             if JTKillProcess(pid, signal, &error) { done += 1 } else { failed += 1 }
         }
@@ -457,7 +473,10 @@ struct ProcessDetailView: View {
     @State private var confirmSignal: Int32?
 
     private var isProtected: Bool {
-        proc.pid <= 1 || proc.pid == ProcessInfo.processInfo.processIdentifier
+        proc.pid <= 1
+            || proc.pid == ProcessInfo.processInfo.processIdentifier
+            || protectedProcessNames.contains(proc.name)
+            || (proc.ownerApp?.bundleID.hasPrefix("com.opa334.") ?? false)
     }
 
     var body: some View {
