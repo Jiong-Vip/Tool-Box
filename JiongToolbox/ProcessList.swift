@@ -239,18 +239,12 @@ final class ProcessViewModel: ObservableObject {
 struct ProcessListView: View {
     @StateObject private var model = ProcessViewModel()
     @State private var search = ""
-    @State private var sort: Sort = .cpu
     @State private var filter: Filter = .all
     @State private var selected: ProcessInfoItem?
     @State private var selecting = false
     @State private var selectedPIDs: Set<Int32> = []
     @State private var confirmBatchKill = false
     @State private var confirmCleanup = false
-
-    enum Sort: String, CaseIterable {
-        case cpu = "CPU↓"
-        case memory = "内存↓"
-    }
 
     enum Filter: String, CaseIterable {
         case all = "全部"
@@ -273,10 +267,7 @@ struct ProcessListView: View {
                     || $0.ownerText.localizedCaseInsensitiveContains(search)
             }
         }
-        switch sort {
-        case .cpu: list.sort { $0.cpuPercent > $1.cpuPercent }
-        case .memory: list.sort { $0.residentSize > $1.residentSize }
-        }
+        list.sort { $0.residentSize > $1.residentSize }
         return list
     }
 
@@ -440,7 +431,6 @@ struct ProcessListView: View {
                     .buttonStyle(.plain)
                 }
                 .listStyle(.plain)
-                .glassBackground()
                 .safeAreaInset(edge: .bottom) {
                     if selecting {
                         batchBar
@@ -450,13 +440,6 @@ struct ProcessListView: View {
             .navigationTitle("进程")
             .searchable(text: $search, prompt: "名称、PID、应用或路径")
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Picker("排序", selection: $sort) {
-                        ForEach(Sort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(width: 140)
-                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     HStack(spacing: 12) {
                         Menu {
