@@ -114,21 +114,23 @@ enum AppService {
         Set(UserDefaults.standard.stringArray(forKey: frozenKey) ?? [])
     }
 
-    static func setFrozen(_ app: InstalledApp, frozen: Bool) -> Bool {
+    /// Returns 0 on success, otherwise a diagnostic code.
+    static func setFrozen(_ app: InstalledApp, frozen: Bool) -> Int32 {
         guard app.category != .system, !app.isProtected,
               let bundleURL = app.bundleURL,
-              bundleURL.path.hasPrefix("/var/containers/Bundle/Application/")
-        else { return false }
+              bundleURL.path.hasPrefix("/var/containers/Bundle/Application/") ||
+              bundleURL.path.hasPrefix("/private/var/containers/Bundle/Application/")
+        else { return 100 }
         let info = NSDictionary(contentsOf: bundleURL.appendingPathComponent("Info.plist"))
-        guard let executable = info?["CFBundleExecutable"] as? String else { return false }
+        guard let executable = info?["CFBundleExecutable"] as? String else { return 101 }
         let executablePath = bundleURL.appendingPathComponent(executable).path
-        guard JTSpawnRootHelper(["chmod", frozen ? "0" : "1", executablePath]) == 0
-        else { return false }
+        let code = JTSpawnRootHelper(["chmod", frozen ? "0" : "1", executablePath])
+        guard code == 0 else { return code }
         if frozen { _ = killAppProcesses(app: app) }
         var set = frozenBundleIDs
         if frozen { set.insert(app.bundleID) } else { set.remove(app.bundleID) }
         UserDefaults.standard.set(Array(set), forKey: frozenKey)
-        return true
+        return 0
     }
 
     private static let iconCache: NSCache<NSString, UIImage> = {
@@ -742,14 +744,14 @@ struct AppDetailView: View {
         let target = !isFrozen
         busy = true
         DispatchQueue.global(qos: .userInitiated).async {
-            let ok = AppService.setFrozen(app, frozen: target)
+            let code = AppService.setFrozen(app, frozen: target)
             DispatchQueue.main.async {
                 busy = false
-                if ok {
+                if code == 0 {
                     isFrozen = target
                     ToastCenter.shared.show(target ? "已冻结 \(app.name)" : "已解冻 \(app.name)")
                 } else {
-                    message = target ? "冻结失败" : "解冻失败"
+                    message = (target ? "冻结失败" : "解冻失败") + "（代码 \(code)）"
                 }
             }
         }
