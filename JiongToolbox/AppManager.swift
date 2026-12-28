@@ -24,18 +24,17 @@ struct InstalledApp: Identifiable, Hashable {
     let sdkVersion: String
     let dsid: String
     let signerIdentity: String
-    let entitlements: [String: String]
-    let groupContainers: [String: URL]
 
     var id: String { bundleID }
     var isSystem: Bool { type.lowercased() != "user" }
 
     var category: AppCategory {
-        if isSystem { return .system }
-        let privileged = entitlements["platform-application"] == "1"
-            || entitlements["com.apple.private.security.no-sandbox"] == "1"
-            || bundleID.hasPrefix("com.opa334.TrollStore")
-        if dsid.isEmpty && privileged { return .trollStore }
+        // TrollStore registers its apps as applicationType "System" with a
+        // non-Apple bundle ID (same rule TrollFools uses). Apple preinstalled
+        // apps like GarageBand are User type / com.apple.* and must not match.
+        if isSystem {
+            return bundleID.hasPrefix("com.apple.") ? .system : .trollStore
+        }
         if dsid.isEmpty { return .sideloaded }
         return .user
     }
@@ -75,17 +74,6 @@ enum AppService {
             if let number = value(proxy, "applicationDSID") as? NSNumber, number.int64Value != 0 {
                 dsid = number.stringValue
             }
-            var entitlements: [String: String] = [:]
-            if let dict = value(proxy, "entitlements") as? [String: Any] {
-                for (key, val) in dict {
-                    entitlements[key] = describeValue(val)
-                }
-            }
-            var groups: [String: URL] = [:]
-            if let dict = value(proxy, "groupContainerURLs") as? [String: URL] {
-                groups = dict
-            }
-
             return InstalledApp(
                 bundleID: bundleID,
                 name: name,
@@ -99,9 +87,7 @@ enum AppService {
                 minimumSystemVersion: string(proxy, "minimumSystemVersion"),
                 sdkVersion: string(proxy, "sdkVersion"),
                 dsid: dsid,
-                signerIdentity: string(proxy, "signerIdentity"),
-                entitlements: entitlements,
-                groupContainers: groups
+                signerIdentity: string(proxy, "signerIdentity")
             )
         }
         .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -131,9 +117,9 @@ enum AppService {
 
     /// Remove leftovers after uninstall: group containers, preferences, caches,
     /// and the data container if it survived. Returns (removed, skipped) paths.
-    static func cleanupLeftovers(app: InstalledApp) -> (removed: [String], skipped: [String]) {
+    static func cleanupLeftovers(app: InstalledApp, groupContainers: [String: URL]) -> (removed: [String], skipped: [String]) {
         let fm = FileManager.default
-        var candidates: [URL] = Array(app.groupContainers.values)
+        var candidates: [URL] = Array(groupContainers.values)
         candidates.append(URL(fileURLWithPath: "/var/mobile/Library/Preferences/\(app.bundleID).plist"))
         candidates.append(URL(fileURLWithPath: "/var/mobile/Library/Caches/\(app.bundleID)"))
         if let container = app.dataContainerURL {
@@ -152,10 +138,15 @@ enum AppService {
         return (removed, skipped)
     }
 
-    private static var iconCache: [String: UIImage] = [:]
+    private static let iconCache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 120
+        cache.totalCostLimit = 8 * 1024 * 1024
+        return cache
+    }()
 
     static func icon(bundleID: String) -> UIImage? {
-        if let cached = iconCache[bundleID] { return cached }
+        if let cached = iconCache.object(forKey: bundleID as NSString) { return cached }
         let sel = NSSelectorFromString("_applicationIconImageForBundleIdentifier:format:scale:")
         guard UIImage.responds(to: sel),
               let method = class_getClassMethod(UIImage.self, sel)
@@ -163,8 +154,15 @@ enum AppService {
         typealias IconFunc = @convention(c) (AnyObject, Selector, NSString, Int32, CGFloat) -> UIImage?
         let imp = method_getImplementation(method)
         let fn = unsafeBitCast(imp, to: IconFunc.self)
-        let image = fn(UIImage.self, sel, bundleID as NSString, 2, UIScreen.main.scale)
-        if let image { iconCache[bundleID] = image }
+        let raw = fn(UIImage.self, sel, bundleID as NSString, 2, UIScreen.main.scale)
+        guard let raw else { return nil }
+        // Downscale before caching: list rows only need ~40pt.
+        let target = CGSize(width: 96, height: 96)
+        let renderer = UIGraphicsImageRenderer(size: target)
+        let image = renderer.image { _ in
+            raw.draw(in: CGRect(origin: .zero, size: target))
+        }
+        iconCache.setObject(image, forKey: bundleID as NSString, cost: 96 * 96 * 4)
         return image
     }
 
@@ -251,6 +249,21 @@ enum AppService {
     static func restore(app: InstalledApp, backup: URL) -> (copied: Int, skipped: Int)? {
         guard let container = app.dataContainerURL else { return nil }
         return copyTreeSkippingErrors(from: backup, to: container)
+    }
+
+    /// Entitlements + group containers for one app, fetched on demand so the
+    /// list model stays light.
+    static func detailExtras(bundleID: String) -> (entitlements: [String: String], groups: [String: URL]) {
+        guard let ws = workspace(),
+              let proxies = value(ws, "allInstalledApplications") as? [NSObject],
+              let proxy = proxies.first(where: { string($0, "bundleIdentifier") == bundleID })
+        else { return ([:], [:]) }
+        var entitlements: [String: String] = [:]
+        if let dict = value(proxy, "entitlements") as? [String: Any] {
+            for (key, val) in dict { entitlements[key] = describeValue(val) }
+        }
+        let groups = value(proxy, "groupContainerURLs") as? [String: URL] ?? [:]
+        return (entitlements, groups)
     }
 
     static func infoPlist(app: InstalledApp) -> [(String, String)] {
@@ -422,6 +435,10 @@ struct AppDetailView: View {
     @State private var confirmUninstall = false
     @State private var restoreTarget: URL?
     @State private var shareURL: URL?
+    @State private var entitlements: [String: String] = [:]
+    @State private var groups: [String: URL] = [:]
+    @State private var infoPlistRows: [(String, String)] = []
+    @State private var backupSizes: [String: Int64] = [:]
 
     var body: some View {
         List {
@@ -457,58 +474,6 @@ struct AppDetailView: View {
                     ToastCenter.shared.show(killed > 0 ? "已结束 \(killed) 个进程" : "该应用没有运行中的进程")
                 } label: {
                     Label("结束应用进程", systemImage: "stop.circle")
-                }
-            }
-
-            Section("信息") {
-                InfoRow(label: "Bundle ID", value: app.bundleID, mono: true)
-                if !app.vendor.isEmpty { InfoRow(label: "开发者", value: app.vendor) }
-                if !app.teamID.isEmpty { InfoRow(label: "Team ID", value: app.teamID, mono: true) }
-                if !app.dsid.isEmpty { InfoRow(label: "App Store DSID", value: app.dsid, mono: true) }
-                if !app.signerIdentity.isEmpty { InfoRow(label: "签名者", value: app.signerIdentity) }
-                if !app.minimumSystemVersion.isEmpty {
-                    InfoRow(label: "最低系统", value: "iOS \(app.minimumSystemVersion)")
-                }
-                if !app.sdkVersion.isEmpty { InfoRow(label: "SDK", value: app.sdkVersion) }
-                InfoRow(label: "本体大小", value: bundleSize.map(formatBytes) ?? "计算中…")
-                InfoRow(label: "数据大小", value: dataSize.map(formatBytes) ?? "计算中…")
-            }
-
-            if !breakdown.isEmpty {
-                Section("数据分项") {
-                    ForEach(breakdown, id: \.0) { item in
-                        InfoRow(label: item.0, value: formatBytes(item.1))
-                    }
-                }
-            }
-
-            Section("路径（点按复制）") {
-                if let url = app.bundleURL {
-                    InfoRow(label: "Bundle", value: url.path, mono: true)
-                }
-                if let url = app.dataContainerURL {
-                    InfoRow(label: "数据容器", value: url.path, mono: true)
-                }
-                ForEach(app.groupContainers.keys.sorted(), id: \.self) { group in
-                    if let url = app.groupContainers[group] {
-                        InfoRow(label: group, value: url.path, mono: true)
-                    }
-                }
-            }
-
-            if !app.entitlements.isEmpty {
-                Section("Entitlements（\(app.entitlements.count)）") {
-                    ForEach(app.entitlements.keys.sorted(), id: \.self) { key in
-                        InfoRow(label: key, value: app.entitlements[key] ?? "", mono: true)
-                    }
-                }
-            }
-
-            Section("Info.plist") {
-                DisclosureGroup("查看全部键值") {
-                    ForEach(AppService.infoPlist(app: app), id: \.0) { item in
-                        InfoRow(label: item.0, value: item.1, mono: true)
-                    }
                 }
             }
 
@@ -551,6 +516,58 @@ struct AppDetailView: View {
                 }
             }
 
+            Section("信息") {
+                InfoRow(label: "Bundle ID", value: app.bundleID, mono: true)
+                if !app.vendor.isEmpty { InfoRow(label: "开发者", value: app.vendor) }
+                if !app.teamID.isEmpty { InfoRow(label: "Team ID", value: app.teamID, mono: true) }
+                if !app.dsid.isEmpty { InfoRow(label: "App Store DSID", value: app.dsid, mono: true) }
+                if !app.signerIdentity.isEmpty { InfoRow(label: "签名者", value: app.signerIdentity) }
+                if !app.minimumSystemVersion.isEmpty {
+                    InfoRow(label: "最低系统", value: "iOS \(app.minimumSystemVersion)")
+                }
+                if !app.sdkVersion.isEmpty { InfoRow(label: "SDK", value: app.sdkVersion) }
+                InfoRow(label: "本体大小", value: bundleSize.map(formatBytes) ?? "计算中…")
+                InfoRow(label: "数据大小", value: dataSize.map(formatBytes) ?? "计算中…")
+            }
+
+            if !breakdown.isEmpty {
+                Section("数据分项") {
+                    ForEach(breakdown, id: \.0) { item in
+                        InfoRow(label: item.0, value: formatBytes(item.1))
+                    }
+                }
+            }
+
+            Section("路径（点按复制）") {
+                if let url = app.bundleURL {
+                    InfoRow(label: "Bundle", value: url.path, mono: true)
+                }
+                if let url = app.dataContainerURL {
+                    InfoRow(label: "数据容器", value: url.path, mono: true)
+                }
+                ForEach(groups.keys.sorted(), id: \.self) { group in
+                    if let url = groups[group] {
+                        InfoRow(label: group, value: url.path, mono: true)
+                    }
+                }
+            }
+
+            if !entitlements.isEmpty {
+                Section("Entitlements（\(entitlements.count)）") {
+                    ForEach(entitlements.keys.sorted(), id: \.self) { key in
+                        InfoRow(label: key, value: entitlements[key] ?? "", mono: true)
+                    }
+                }
+            }
+
+            Section("Info.plist") {
+                DisclosureGroup("查看全部键值") {
+                    ForEach(infoPlistRows, id: \.0) { item in
+                        InfoRow(label: item.0, value: item.1, mono: true)
+                    }
+                }
+            }
+
             if !app.isSystem {
                 Section {
                     Button(role: .destructive) {
@@ -571,7 +588,7 @@ struct AppDetailView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(backup.lastPathComponent)
                                     .font(.system(.footnote, design: .monospaced))
-                                Text(formatBytes(directorySize(backup)))
+                                Text(backupSizes[backup.path].map(formatBytes) ?? "计算中…")
                                     .font(.caption)
                                     .foregroundColor(.secondary)
                             }
@@ -597,6 +614,20 @@ struct AppDetailView: View {
         .onAppear {
             backups = AppService.listBackups(bundleID: app.bundleID)
             computeSizes()
+            let bundleID = app.bundleID
+            let backupList = backups
+            DispatchQueue.global(qos: .utility).async {
+                let extras = AppService.detailExtras(bundleID: bundleID)
+                let plist = AppService.infoPlist(app: app)
+                var sizes: [String: Int64] = [:]
+                for backup in backupList { sizes[backup.path] = directorySize(backup) }
+                DispatchQueue.main.async {
+                    entitlements = extras.entitlements
+                    groups = extras.groups
+                    infoPlistRows = plist
+                    backupSizes = sizes
+                }
+            }
         }
         .confirmationDialog("清理缓存？", isPresented: $confirmClearCache, titleVisibility: .visible) {
             Button("清理", role: .destructive) { runClearCache() }
@@ -740,7 +771,7 @@ struct AppDetailView: View {
             // Give installd a moment, then verify and clean leftovers.
             Thread.sleep(forTimeInterval: 1.5)
             let stillInstalled = AppService.installedApps().contains { $0.bundleID == app.bundleID }
-            let cleanup = AppService.cleanupLeftovers(app: app)
+            let cleanup = AppService.cleanupLeftovers(app: app, groupContainers: groups)
             DispatchQueue.main.async {
                 busy = false
                 if accepted && !stillInstalled {
