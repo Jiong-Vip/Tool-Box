@@ -69,25 +69,23 @@ struct StorageAnalysisView: View {
                     NavigationLink {
                         AppDetailView(app: item.app)
                     } label: {
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack(spacing: 10) {
-                                if let icon = AppService.icon(bundleID: item.app.bundleID) {
-                                    Image(uiImage: icon)
-                                        .resizable()
-                                        .frame(width: 32, height: 32)
-                                        .clipShape(RoundedRectangle(cornerRadius: 7))
-                                }
-                                Text(item.app.name).lineLimit(1)
-                                Spacer()
-                                Text(formatBytes(item.total))
-                                    .font(.system(.footnote, design: .monospaced))
+                        HStack(spacing: 12) {
+                            if let icon = AppService.icon(bundleID: item.app.bundleID) {
+                                Image(uiImage: icon)
+                                    .resizable()
+                                    .frame(width: 40, height: 40)
+                                    .clipShape(RoundedRectangle(cornerRadius: 9))
                             }
-                            UsageBar(
-                                label: "占用",
-                                fraction: maxSize > 0 ? Double(item.total) / Double(maxSize) : 0,
-                                text: "本体 \(formatBytes(item.bundleSize)) · 数据 \(formatBytes(item.dataSize))",
-                                color: .teal
-                            )
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(item.app.name).lineLimit(1)
+                                Text("本体 \(formatBytes(item.bundleSize)) · 数据 \(formatBytes(item.dataSize))")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Text(formatBytes(item.total))
+                                .font(.system(.body, design: .monospaced))
                         }
                         .padding(.vertical, 2)
                     }
