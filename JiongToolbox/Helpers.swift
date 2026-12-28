@@ -42,7 +42,7 @@ struct ToastOverlay: ViewModifier {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
                     .background(Capsule().fill(Color.black.opacity(0.78)))
-                    .padding(.bottom, 28)
+                    .padding(.bottom, 96)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .zIndex(10)
             }
@@ -169,5 +169,45 @@ func describeValue(_ value: Any?) -> String {
         return date.formatted(date: .abbreviated, time: .standard)
     default:
         return String(describing: value ?? "nil")
+    }
+}
+
+// MARK: - Glass UI
+
+struct GlassBackground: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        content
+            .scrollContentBackground(.hidden)
+            .background {
+                ZStack {
+                    Color(scheme == .dark ? .black : .systemGroupedBackground)
+                    LinearGradient(
+                        colors: scheme == .dark
+                            ? [Color.teal.opacity(0.25), Color.indigo.opacity(0.20), Color.clear]
+                            : [Color.teal.opacity(0.18), Color.indigo.opacity(0.12), Color.clear],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    Circle()
+                        .fill(Color.teal.opacity(scheme == .dark ? 0.18 : 0.22))
+                        .frame(width: 260, height: 260)
+                        .blur(radius: 60)
+                        .offset(x: -120, y: -260)
+                    Circle()
+                        .fill(Color.purple.opacity(scheme == .dark ? 0.15 : 0.18))
+                        .frame(width: 240, height: 240)
+                        .blur(radius: 60)
+                        .offset(x: 140, y: 300)
+                }
+                .ignoresSafeArea()
+            }
+    }
+}
+
+extension View {
+    func glassBackground() -> some View {
+        modifier(GlassBackground())
     }
 }
