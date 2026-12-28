@@ -24,6 +24,8 @@
 	<true/>
 	<key>com.apple.private.mobileinstall.allowedSPI</key>
 	<true/>
+	<key>com.apple.private.persona-mgmt</key>
+	<true/>
 	<key>com.apple.lsapplicationworkspace.rebuildappdatabases</key>
 	<true/>
 	<key>get-task-allow</key>
