@@ -331,37 +331,7 @@ struct AppManagerView: View {
                     NavigationLink {
                         AppDetailView(app: app)
                     } label: {
-                        HStack(spacing: 12) {
-                            if let icon = AppService.icon(bundleID: app.bundleID) {
-                                Image(uiImage: icon)
-                                    .resizable()
-                                    .frame(width: 40, height: 40)
-                                    .clipShape(RoundedRectangle(cornerRadius: 9))
-                            } else {
-                                Image(systemName: "app.dashed")
-                                    .font(.title2)
-                                    .frame(width: 40, height: 40)
-                                    .foregroundColor(.secondary)
-                            }
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 6) {
-                                    Text(app.name).lineLimit(1)
-                                    if app.category == .trollStore {
-                                        badge("巨魔", color: .orange)
-                                    } else if app.category == .sideloaded {
-                                        badge("侧载", color: .gray)
-                                    }
-                                }
-                                Text(app.bundleID)
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                                    .lineLimit(1)
-                            }
-                            Spacer()
-                            Text(app.version)
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                        }
+                        appRow(app)
                     }
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         if !app.isSystem && !app.isProtected {
@@ -439,6 +409,41 @@ struct AppManagerView: View {
                 reload(showToast: false)
             }
         }
+    }
+
+    @ViewBuilder
+    private func appRow(_ app: InstalledApp) -> some View {
+                HStack(spacing: 12) {
+                    if let icon = AppService.icon(bundleID: app.bundleID) {
+                        Image(uiImage: icon)
+                            .resizable()
+                            .frame(width: 40, height: 40)
+                            .clipShape(RoundedRectangle(cornerRadius: 9))
+                    } else {
+                        Image(systemName: "app.dashed")
+                            .font(.title2)
+                            .frame(width: 40, height: 40)
+                            .foregroundColor(.secondary)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(app.name).lineLimit(1)
+                            if app.category == .trollStore {
+                                badge("巨魔", color: .orange)
+                            } else if app.category == .sideloaded {
+                                badge("侧载", color: .gray)
+                            }
+                        }
+                        Text(app.bundleID)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Text(app.version)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
     }
 
     private func badge(_ text: String, color: Color) -> some View {
