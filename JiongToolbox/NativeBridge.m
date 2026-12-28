@@ -180,6 +180,7 @@ long long JTSysctlInt64(NSString *name) {
 }
 
 
+#import <mach/mach.h>
 #import <spawn.h>
 #import <sys/wait.h>
 
@@ -204,4 +205,30 @@ int JTSpawnAndWait(NSString *path, NSArray<NSString *> *arguments) {
     }
     if (WIFEXITED(status)) return WEXITSTATUS(status);
     return -1;
+}
+
+
+NSDictionary<NSString *, NSNumber *> *JTSystemStats(void) {
+    NSMutableDictionary *result = [NSMutableDictionary dictionary];
+    host_cpu_load_info_data_t cpuInfo;
+    mach_msg_type_number_t count = HOST_CPU_LOAD_INFO_COUNT;
+    if (host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO,
+                        (host_info_t)&cpuInfo, &count) == KERN_SUCCESS) {
+        result[@"cpuUser"] = @(cpuInfo.cpu_ticks[CPU_STATE_USER]);
+        result[@"cpuSystem"] = @(cpuInfo.cpu_ticks[CPU_STATE_SYSTEM]);
+        result[@"cpuIdle"] = @(cpuInfo.cpu_ticks[CPU_STATE_IDLE]);
+        result[@"cpuNice"] = @(cpuInfo.cpu_ticks[CPU_STATE_NICE]);
+    }
+    vm_statistics64_data_t vmStats;
+    count = HOST_VM_INFO64_COUNT;
+    vm_size_t pageSize = 0;
+    host_page_size(mach_host_self(), &pageSize);
+    if (host_statistics64(mach_host_self(), HOST_VM_INFO64,
+                          (host_info64_t)&vmStats, &count) == KERN_SUCCESS && pageSize > 0) {
+        uint64_t usedPages = (uint64_t)vmStats.active_count + vmStats.wire_count
+            + vmStats.compressor_page_count + vmStats.speculative_count;
+        result[@"memUsed"] = @(usedPages * pageSize);
+    }
+    result[@"memTotal"] = @([NSProcessInfo processInfo].physicalMemory);
+    return result;
 }
