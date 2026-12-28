@@ -28,7 +28,7 @@ struct InstalledApp: Identifiable, Hashable {
     var id: String { bundleID }
     var isSystem: Bool { type.lowercased() != "user" }
 
-    /// TrollStore itself / this toolbox: never uninstall or clear.
+    /// TrollStore itself / this toolbox: never clear.
     var isProtected: Bool {
         bundleID.hasPrefix("com.opa334.") || bundleID == Bundle.main.bundleIdentifier
     }
@@ -106,93 +106,29 @@ enum AppService {
         return (result as? NSNumber)?.boolValue ?? true
     }
 
-    /// System uninstall via LSApplicationWorkspace. Returns true if the API
-    /// accepted the request; caller should verify the app is gone afterwards.
-    /// TrollStore-style uninstall: delete data/group containers, try the
-    /// system uninstall, and if that fails (it does for TrollStore apps and
-    /// from our privilege level generally) delete the bundle container and
-    /// unregister the app. Only ever touches /var/containers paths.
-    static func uninstallApp(app: InstalledApp, groupContainers: [String: URL]) -> Bool {
+    // MARK: Freeze (chmod executable 000 via root helper; reversible)
+
+    private static let frozenKey = "frozenApps"
+
+    static var frozenBundleIDs: Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: frozenKey) ?? [])
+    }
+
+    static func setFrozen(_ app: InstalledApp, frozen: Bool) -> Bool {
         guard app.category != .system, !app.isProtected,
               let bundleURL = app.bundleURL,
               bundleURL.path.hasPrefix("/var/containers/Bundle/Application/")
         else { return false }
-        // Root helper does the real work (bundle containers are owned by
-        // _installd); fall back to in-process attempts if it is unavailable.
-        var helperArgs = ["uninstall", app.bundleID, bundleURL.path,
-                          app.dataContainerURL?.path ?? "-"]
-        helperArgs += groupContainers.values.map(\.path)
-        if JTSpawnRootHelper(helperArgs) == 0 {
-            return true
-        }
-
-        let fm = FileManager.default
-
-        if let data = app.dataContainerURL,
-           data.path.hasPrefix("/var/mobile/Containers/Data/Application/") {
-            try? fm.removeItem(at: data)
-        }
-        for url in groupContainers.values
-        where url.path.hasPrefix("/var/mobile/Containers/Shared/AppGroup/") {
-            try? fm.removeItem(at: url)
-        }
-
-        if systemUninstall(bundleID: app.bundleID) {
-            return true
-        }
-
-        // Custom method: remove bundle container, then unregister.
-        let container = bundleURL.deletingLastPathComponent()
-        do {
-            try fm.removeItem(at: container)
-        } catch {
-            return false
-        }
-        if let ws = workspace() {
-            let sel = NSSelectorFromString("unregisterApplication:")
-            if ws.responds(to: sel),
-               let method = class_getInstanceMethod(type(of: ws), sel) {
-                typealias UnregisterFunc = @convention(c) (AnyObject, Selector, NSURL) -> Bool
-                let fn = unsafeBitCast(method_getImplementation(method), to: UnregisterFunc.self)
-                _ = fn(ws, sel, bundleURL as NSURL)
-            }
-        }
-        return true
-    }
-
-    private static func systemUninstall(bundleID: String) -> Bool {
-        guard let ws = workspace() else { return false }
-        let sel = NSSelectorFromString("uninstallApplication:withOptions:")
-        guard ws.responds(to: sel),
-              let method = class_getInstanceMethod(type(of: ws), sel)
+        let info = NSDictionary(contentsOf: bundleURL.appendingPathComponent("Info.plist"))
+        guard let executable = info?["CFBundleExecutable"] as? String else { return false }
+        let executablePath = bundleURL.appendingPathComponent(executable).path
+        guard JTSpawnRootHelper(["chmod", frozen ? "0" : "1", executablePath]) == 0
         else { return false }
-        typealias UninstallFunc = @convention(c) (AnyObject, Selector, NSString, NSDictionary?) -> Bool
-        let imp = method_getImplementation(method)
-        let fn = unsafeBitCast(imp, to: UninstallFunc.self)
-        return fn(ws, sel, bundleID as NSString, nil)
-    }
-
-    /// Remove leftovers after uninstall: group containers, preferences, caches,
-    /// and the data container if it survived. Returns (removed, skipped) paths.
-    static func cleanupLeftovers(app: InstalledApp, groupContainers: [String: URL]) -> (removed: [String], skipped: [String]) {
-        let fm = FileManager.default
-        var candidates: [URL] = Array(groupContainers.values)
-        candidates.append(URL(fileURLWithPath: "/var/mobile/Library/Preferences/\(app.bundleID).plist"))
-        candidates.append(URL(fileURLWithPath: "/var/mobile/Library/Caches/\(app.bundleID)"))
-        if let container = app.dataContainerURL {
-            candidates.append(container)
-        }
-        var removed: [String] = []
-        var skipped: [String] = []
-        for url in candidates where fm.fileExists(atPath: url.path) {
-            do {
-                try fm.removeItem(at: url)
-                removed.append(url.path)
-            } catch {
-                skipped.append(url.path)
-            }
-        }
-        return (removed, skipped)
+        if frozen { _ = killAppProcesses(app: app) }
+        var set = frozenBundleIDs
+        if frozen { set.insert(app.bundleID) } else { set.remove(app.bundleID) }
+        UserDefaults.standard.set(Array(set), forKey: frozenKey)
+        return true
     }
 
     private static let iconCache: NSCache<NSString, UIImage> = {
@@ -340,8 +276,7 @@ struct AppManagerView: View {
     @State private var filter: Filter = .user
     @State private var loading = true
     @State private var counts: [Filter: Int] = [:]
-    @State private var uninstallTarget: InstalledApp?
-    @State private var uninstalling = false
+    @State private var frozenIDs: Set<String> = AppService.frozenBundleIDs
 
     enum Filter: String, CaseIterable {
         case user = "用户"
@@ -386,43 +321,7 @@ struct AppManagerView: View {
                 }
             }
             .overlay { emptyOverlay }
-            .onAppear { reload(showToast: false) }
-            .confirmationDialog(
-                uninstallTarget.map { "彻底卸载「\($0.name)」？" } ?? "",
-                isPresented: Binding(get: { uninstallTarget != nil },
-                                     set: { if !$0 { uninstallTarget = nil } }),
-                titleVisibility: .visible
-            ) {
-                Button("彻底卸载并清理", role: .destructive) {
-                    if let app = uninstallTarget { performUninstall(app) }
-                    uninstallTarget = nil
-                }
-                Button("取消", role: .cancel) { uninstallTarget = nil }
-            } message: {
-                Text("将卸载应用并清理 App Group 容器、偏好设置等残留，数据不可恢复。")
-            }
-        }
-    }
-
-    private func performUninstall(_ app: InstalledApp) {
-        guard !uninstalling else { return }
-        uninstalling = true
-        DispatchQueue.global(qos: .userInitiated).async {
-            _ = AppService.killAppProcesses(app: app)
-            let groups = AppService.detailExtras(bundleID: app.bundleID).groups
-            let accepted = AppService.uninstallApp(app: app, groupContainers: groups)
-            Thread.sleep(forTimeInterval: 1.5)
-            let stillThere = AppService.installedApps().contains { $0.bundleID == app.bundleID }
-            let cleanup = AppService.cleanupLeftovers(app: app, groupContainers: groups)
-            DispatchQueue.main.async {
-                uninstalling = false
-                if accepted && !stillThere {
-                    ToastCenter.shared.show("已彻底卸载 \(app.name)")
-                } else {
-                    ToastCenter.shared.show("卸载未生效，已清理残留 \(cleanup.removed.count) 项")
-                }
-                reload(showToast: false)
-            }
+            .onAppear { frozenIDs = AppService.frozenBundleIDs; reload(showToast: false) }
         }
     }
 
@@ -443,16 +342,6 @@ struct AppManagerView: View {
                 AppDetailView(app: app)
             } label: {
                 appRow(app)
-            }
-            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                if app.category != .system && !app.isProtected {
-                    Button(role: .destructive) {
-                        uninstallTarget = app
-                    } label: {
-                        Label("卸载", systemImage: "trash.slash")
-                    }
-                    .tint(.red)
-                }
             }
         }
         .listStyle(.plain)
@@ -496,6 +385,9 @@ struct AppManagerView: View {
                                 badge("巨魔", color: .orange)
                             } else if app.category == .sideloaded {
                                 badge("侧载", color: .gray)
+                            }
+                            if frozenIDs.contains(app.bundleID) {
+                                badge("已冻结", color: .blue)
                             }
                         }
                         Text(app.bundleID)
@@ -545,7 +437,7 @@ struct AppManagerView: View {
 struct AppDetailView: View {
     let app: InstalledApp
 
-    /// TrollStore itself and this toolbox: never clear/uninstall/kill.
+    /// TrollStore itself and this toolbox: never clear/kill.
     private var isProtectedApp: Bool {
         app.bundleID.hasPrefix("com.opa334.")
             || app.bundleID == Bundle.main.bundleIdentifier
@@ -559,8 +451,8 @@ struct AppDetailView: View {
     @State private var busy = false
     @State private var message: String?
     @State private var confirmClearCache = false
+    @State private var isFrozen = false
     @State private var confirmClearData = false
-    @State private var confirmUninstall = false
     @State private var restoreTarget: URL?
     @State private var shareURL: URL?
     @State private var entitlements: [String: String] = [:]
@@ -635,10 +527,11 @@ struct AppDetailView: View {
                 .disabled(app.dataContainerURL == nil || busy)
 
                 if app.category != .system && !isProtectedApp {
-                    Button(role: .destructive) {
-                        confirmUninstall = true
+                    Button {
+                        toggleFreeze()
                     } label: {
-                        Label("彻底删除应用（卸载并清理残留）", systemImage: "trash.slash")
+                        Label(isFrozen ? "解冻应用" : "冻结应用（禁止启动）",
+                              systemImage: isFrozen ? "snowflake.slash" : "snowflake")
                     }
                     .disabled(busy)
                 }
@@ -736,6 +629,7 @@ struct AppDetailView: View {
         .navigationTitle(app.name)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
+            isFrozen = AppService.frozenBundleIDs.contains(app.bundleID)
             backups = AppService.listBackups(bundleID: app.bundleID)
             computeSizes()
             let bundleID = app.bundleID
@@ -764,13 +658,6 @@ struct AppDetailView: View {
             Button("取消", role: .cancel) {}
         } message: {
             Text("\(app.name) 的全部数据将被删除，恢复到刚安装状态。此操作不可恢复，建议先备份。")
-        }
-        .confirmationDialog("彻底卸载 \(app.name)？", isPresented: $confirmUninstall, titleVisibility: .visible) {
-            Button("先备份数据再卸载") { runUninstall(backupFirst: true) }
-            Button("直接卸载", role: .destructive) { runUninstall(backupFirst: false) }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("应用本体和数据将被删除，并清理共享容器与偏好设置残留。")
         }
         .alert("恢复备份？", isPresented: Binding(
             get: { restoreTarget != nil },
@@ -851,6 +738,23 @@ struct AppDetailView: View {
         }
     }
 
+    private func toggleFreeze() {
+        let target = !isFrozen
+        busy = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let ok = AppService.setFrozen(app, frozen: target)
+            DispatchQueue.main.async {
+                busy = false
+                if ok {
+                    isFrozen = target
+                    ToastCenter.shared.show(target ? "已冻结 \(app.name)" : "已解冻 \(app.name)")
+                } else {
+                    message = target ? "冻结失败" : "解冻失败"
+                }
+            }
+        }
+    }
+
     private func runBackup(shareAfter: Bool) {
         busy = true
         DispatchQueue.global(qos: .userInitiated).async {
@@ -884,32 +788,6 @@ struct AppDetailView: View {
         }
     }
 
-    private func runUninstall(backupFirst: Bool) {
-        busy = true
-        DispatchQueue.global(qos: .userInitiated).async {
-            if backupFirst {
-                _ = AppService.backup(app: app)
-            }
-            _ = AppService.killAppProcesses(app: app)
-            let accepted = AppService.uninstallApp(app: app, groupContainers: groups)
-            // Give installd a moment, then verify and clean leftovers.
-            Thread.sleep(forTimeInterval: 1.5)
-            let stillInstalled = AppService.installedApps().contains { $0.bundleID == app.bundleID }
-            let cleanup = AppService.cleanupLeftovers(app: app, groupContainers: groups)
-            DispatchQueue.main.async {
-                busy = false
-                if accepted && !stillInstalled {
-                    ToastCenter.shared.show("已彻底卸载 \(app.name)")
-                    dismiss()
-                } else if !stillInstalled {
-                    ToastCenter.shared.show("\(app.name) 已卸载")
-                    dismiss()
-                } else {
-                    message = "卸载未生效（接口返回 \(accepted ? "成功" : "失败")，应用仍在）。残留清理：删除 \(cleanup.removed.count) 项，跳过 \(cleanup.skipped.count) 项。"
-                }
-            }
-        }
-    }
 }
 
 private struct ShareItem: Identifiable {
