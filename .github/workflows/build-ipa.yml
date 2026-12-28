@@ -12,11 +12,23 @@ jobs:
   build:
     # Intel runner: arm64 macOS queues are heavily congested; Intel is 4 CPU / 14 GB.
     runs-on: macos-15-intel
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install tools
-        run: brew install xcodegen ldid
+      - name: Install tools (prebuilt binaries, no brew)
+        run: |
+          mkdir -p tools
+          curl -fsSL -o tools/ldid \
+            https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_macosx_x86_64
+          curl -fsSL -o /tmp/xcodegen.zip \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          unzip -q /tmp/xcodegen.zip -d tools/xcodegen-dist
+          chmod +x tools/ldid tools/xcodegen-dist/xcodegen/bin/xcodegen
+          echo "$PWD/tools" >> "$GITHUB_PATH"
+          echo "$PWD/tools/xcodegen-dist/xcodegen/bin" >> "$GITHUB_PATH"
+          tools/ldid -V || true
+          tools/xcodegen-dist/xcodegen/bin/xcodegen --version
 
       - name: Restore App Icon from base64
         run: |
