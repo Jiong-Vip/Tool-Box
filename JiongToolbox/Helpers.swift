@@ -9,6 +9,52 @@ func copyToPasteboard(_ text: String) {
     UIPasteboard.general.string = text
 }
 
+// MARK: - Toast
+
+final class ToastCenter: ObservableObject {
+    static let shared = ToastCenter()
+    @Published var message: String?
+    private var dismissWork: DispatchWorkItem?
+
+    func show(_ text: String) {
+        DispatchQueue.main.async {
+            self.message = text
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            self.dismissWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                withAnimation(.easeInOut(duration: 0.25)) { self?.message = nil }
+            }
+            self.dismissWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0, execute: work)
+        }
+    }
+}
+
+struct ToastOverlay: ViewModifier {
+    @ObservedObject private var center = ToastCenter.shared
+
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .bottom) {
+            if let message = center.message {
+                Text(message)
+                    .font(.footnote.weight(.medium))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(Capsule().fill(Color.black.opacity(0.78)))
+                    .padding(.bottom, 28)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .zIndex(10)
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: center.message)
+    }
+}
+
+extension View {
+    func toastOverlay() -> some View { modifier(ToastOverlay()) }
+}
+
 /// One label/value row; tap to copy the value.
 struct InfoRow: View {
     let label: String
@@ -18,6 +64,7 @@ struct InfoRow: View {
     var body: some View {
         Button {
             copyToPasteboard(value)
+            ToastCenter.shared.show("已复制 \(label)")
         } label: {
             HStack(alignment: .firstTextBaseline) {
                 Text(label)
@@ -101,4 +148,26 @@ struct ShareSheet: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+/// Human-readable rendering of plist-ish values.
+func describeValue(_ value: Any?) -> String {
+    switch value {
+    case let number as NSNumber:
+        return number.stringValue
+    case let string as String:
+        return string
+    case let dict as [String: Any]:
+        return dict.keys.sorted()
+            .map { "\($0)=\(describeValue(dict[$0]))" }
+            .joined(separator: ", ")
+    case let array as [Any]:
+        return array.map { describeValue($0) }.joined(separator: ", ")
+    case let data as Data:
+        return data.map { String(format: "%02x", $0) }.joined()
+    case let date as Date:
+        return date.formatted(date: .abbreviated, time: .standard)
+    default:
+        return String(describing: value ?? "nil")
+    }
 }
