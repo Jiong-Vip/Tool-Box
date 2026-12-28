@@ -1,4 +1,4 @@
-# 系统工具箱 (JiongToolbox)
+# 系统工具箱 (Tool-Box)
 
 TrollStore 特权工具 App，iOS 16+，SwiftUI。
 
@@ -12,12 +12,16 @@ TrollStore 特权工具 App，iOS 16+，SwiftUI。
 ## 构建
 
 GitHub Actions（macos-14）自动构建：XcodeGen 生成工程 → xcodebuild 未签名编译 →
-ldid 以 `JiongToolbox/Entitlements.plist` 伪签名 → 打包 `JiongToolbox.ipa` 并发布 Release。
+ldid 以 `JiongToolbox/Entitlements.plist` 伪签名 → 打包 `ToolBox.ipa` 并发布 Release。
 
 App Icon 以 base64 存在 `scripts/icon-1024.png.b64`（构建时还原），
 源图由 `scripts/make_icon.py` 生成。
 
 ## 安装
 
-下载 Release 里的 `JiongToolbox.ipa`，用巨魔商店安装。普通侧载无特权 entitlements，
+下载 Release 里的 `ToolBox.ipa`，用巨魔商店安装。普通侧载无特权 entitlements，
 应用列表、电池原始数据、设备标识等功能将不可用。
+
+## License
+
+MITNC-1.1 (MIT + No Capture) — see [LICENSE](LICENSE).
