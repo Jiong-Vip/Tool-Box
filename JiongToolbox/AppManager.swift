@@ -282,6 +282,8 @@ struct AppManagerView: View {
     @State private var search = ""
     @State private var filter: Filter = .user
     @State private var loading = true
+    @State private var uninstallTarget: InstalledApp?
+    @State private var uninstalling = false
 
     enum Filter: String, CaseIterable {
         case user = "用户"
@@ -361,6 +363,15 @@ struct AppManagerView: View {
                                 .foregroundColor(.secondary)
                         }
                     }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        if !app.isSystem && !app.isProtected {
+                            Button(role: .destructive) {
+                                uninstallTarget = app
+                            } label: {
+                                Label("卸载", systemImage: "trash.slash")
+                            }
+                        }
+                    }
                 }
                 .listStyle(.plain)
             }
@@ -391,6 +402,42 @@ struct AppManagerView: View {
                 }
             }
             .onAppear { reload(showToast: false) }
+            .confirmationDialog(
+                uninstallTarget.map { "彻底卸载「\($0.name)」？" } ?? "",
+                isPresented: Binding(get: { uninstallTarget != nil },
+                                     set: { if !$0 { uninstallTarget = nil } }),
+                titleVisibility: .visible
+            ) {
+                Button("彻底卸载并清理", role: .destructive) {
+                    if let app = uninstallTarget { performUninstall(app) }
+                    uninstallTarget = nil
+                }
+                Button("取消", role: .cancel) { uninstallTarget = nil }
+            } message: {
+                Text("将卸载应用并清理 App Group 容器、偏好设置等残留，数据不可恢复。")
+            }
+        }
+    }
+
+    private func performUninstall(_ app: InstalledApp) {
+        guard !uninstalling else { return }
+        uninstalling = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = AppService.killAppProcesses(app: app)
+            let groups = AppService.detailExtras(bundleID: app.bundleID).groups
+            let accepted = AppService.uninstallApp(bundleID: app.bundleID)
+            Thread.sleep(forTimeInterval: 1.5)
+            let stillThere = AppService.installedApps().contains { $0.bundleID == app.bundleID }
+            let cleanup = AppService.cleanupLeftovers(app: app, groupContainers: groups)
+            DispatchQueue.main.async {
+                uninstalling = false
+                if accepted && !stillThere {
+                    ToastCenter.shared.show("已彻底卸载 \(app.name)")
+                } else {
+                    ToastCenter.shared.show("卸载未生效，已清理残留 \(cleanup.removed.count) 项")
+                }
+                reload(showToast: false)
+            }
         }
     }
 
@@ -512,6 +559,15 @@ struct AppDetailView: View {
                 }
                 .disabled(app.dataContainerURL == nil || busy)
 
+                if !app.isSystem && !isProtectedApp {
+                    Button(role: .destructive) {
+                        confirmUninstall = true
+                    } label: {
+                        Label("彻底删除应用（卸载并清理残留）", systemImage: "trash.slash")
+                    }
+                    .disabled(busy)
+                }
+
                 if busy {
                     HStack {
                         ProgressView()
@@ -571,19 +627,6 @@ struct AppDetailView: View {
                     ForEach(infoPlistRows, id: \.0) { item in
                         InfoRow(label: item.0, value: item.1, mono: true)
                     }
-                }
-            }
-
-            if !app.isSystem && !isProtectedApp {
-                Section {
-                    Button(role: .destructive) {
-                        confirmUninstall = true
-                    } label: {
-                        Label("彻底卸载", systemImage: "trash.slash")
-                    }
-                    .disabled(busy)
-                } footer: {
-                    Text("通过系统接口卸载，并清理 App Group 容器、偏好设置等残留。")
                 }
             }
 
