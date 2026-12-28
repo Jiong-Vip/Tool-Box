@@ -183,7 +183,6 @@ struct NetworkToolsView: View {
                 }
             }
         }
-        .glassBackground()
         .navigationTitle("网络工具箱")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { loadTargets() }
