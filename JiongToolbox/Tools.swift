@@ -21,6 +21,34 @@ struct ToolsView: View {
                         }
                     }
                     NavigationLink {
+                        NetworkToolsView()
+                    } label: {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("网络工具箱")
+                                Text("批量延迟测试、DNS 查询、HTTP 延迟")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                        } icon: {
+                            Image(systemName: "network")
+                        }
+                    }
+                    NavigationLink {
+                        StorageAnalysisView()
+                    } label: {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("存储分析")
+                                Text("应用占用排行，本体与数据分开统计")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                        } icon: {
+                            Image(systemName: "internaldrive")
+                        }
+                    }
+                    NavigationLink {
                         QuickActionsView()
                     } label: {
                         Label {
@@ -36,6 +64,7 @@ struct ToolsView: View {
                     }
                 }
             }
+            .glassBackground()
             .navigationTitle("工具")
         }
     }
