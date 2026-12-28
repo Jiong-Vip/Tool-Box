@@ -12,8 +12,7 @@ capabilities that are not available to ordinary App Store apps.
 - **App manager** — list user / TrollStore / system apps with category
   detection, search, app details (bundle & data size, paths, entitlements,
   Info.plist), clear cache / clear all data, data backup & restore,
-  swipe-to-uninstall with leftover cleanup (TrollStore itself and this app
-  are protected).
+  (TrollStore itself and this app are protected from data clearing).
 - **Process manager** — whole-device CPU and memory usage bars, process list
   sorted by memory, ownership labels (app / TrollStore / system daemon with
   Chinese descriptions), multi-select freeze / unfreeze / terminate,
@@ -52,7 +51,7 @@ published as a Release.
   Apple Inc.** Apple, iOS, and iPhone are trademarks of Apple Inc.
 - This software uses private APIs and elevated entitlements. It is
   provided for personal, educational, and research use only.
-- Destructive actions (uninstall, data clearing, process termination,
+- Destructive actions (data clearing, process termination,
   respring, userspace reboot) can cause data loss or system instability.
   **Use at your own risk.** The author is not responsible for any damage
   to your device, data, or TrollStore installation.
