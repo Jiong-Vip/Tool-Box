@@ -3,14 +3,6 @@ import UIKit
 
 @main
 struct JiongToolboxApp: App {
-    init() {
-        // Opaque tab bar so list content does not show through at the bottom.
-        let appearance = UITabBarAppearance()
-        appearance.configureWithOpaqueBackground()
-        UITabBar.appearance().standardAppearance = appearance
-        UITabBar.appearance().scrollEdgeAppearance = appearance
-    }
-
     var body: some Scene {
         WindowGroup {
             ContentView()
@@ -19,18 +11,66 @@ struct JiongToolboxApp: App {
 }
 
 struct ContentView: View {
+    @State private var selection = 0
+
+    private let tabs: [(title: String, icon: String)] = [
+        ("应用", "square.grid.2x2"),
+        ("进程", "cpu"),
+        ("设备", "iphone"),
+        ("工具", "wrench.and.screwdriver"),
+    ]
+
     var body: some View {
-        TabView {
-            AppManagerView()
-                .tabItem { Label("应用", systemImage: "square.grid.2x2") }
-            ProcessListView()
-                .tabItem { Label("进程", systemImage: "cpu") }
-            DeviceInfoView()
-                .tabItem { Label("设备", systemImage: "iphone") }
-            ToolsView()
-                .tabItem { Label("工具", systemImage: "wrench.and.screwdriver") }
+        TabView(selection: $selection) {
+            AppManagerView().tag(0)
+            ProcessListView().tag(1)
+            DeviceInfoView().tag(2)
+            ToolsView().tag(3)
         }
         .tint(.teal)
+        .toolbar(.hidden, for: .tabBar)
+        .safeAreaInset(edge: .bottom) {
+            capsuleTabBar
+        }
         .toastOverlay()
+    }
+
+    private var capsuleTabBar: some View {
+        HStack(spacing: 4) {
+            ForEach(Array(tabs.enumerated()), id: \.offset) { index, tab in
+                Button {
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                        selection = index
+                    }
+                } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: tab.icon)
+                            .font(.system(size: 18, weight: selection == index ? .semibold : .regular))
+                        Text(tab.title)
+                            .font(.caption2.weight(selection == index ? .semibold : .regular))
+                    }
+                    .foregroundColor(selection == index ? .teal : .secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background {
+                        if selection == index {
+                            Capsule()
+                                .fill(Color.teal.opacity(0.16))
+                        }
+                    }
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(6)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay {
+            Capsule()
+                .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+        }
+        .shadow(color: Color.black.opacity(0.12), radius: 16, y: 6)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 6)
     }
 }
