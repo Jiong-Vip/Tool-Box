@@ -234,6 +234,7 @@ NSDictionary<NSString *, NSNumber *> *JTSystemStats(void) {
 }
 
 
+
 #define POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE 1
 extern int posix_spawnattr_set_persona_np(const posix_spawnattr_t *attr, uid_t personaId, uint32_t flags);
 extern int posix_spawnattr_set_persona_uid_np(const posix_spawnattr_t *attr, uid_t uid);
@@ -245,9 +246,7 @@ int JTSpawnRootHelper(NSArray<NSString *> *arguments) {
     NSMutableArray<NSString *> *args = [NSMutableArray arrayWithObject:@"toolboxhelper"];
     [args addObjectsFromArray:arguments];
     char **argv = calloc(args.count + 1, sizeof(char *));
-    for (NSUInteger i = 0; i < args.count; i++) {
-        argv[i] = strdup(args[i].UTF8String);
-    }
+    for (NSUInteger i = 0; i < args.count; i++) argv[i] = strdup(args[i].UTF8String);
     posix_spawnattr_t attr;
     posix_spawnattr_init(&attr);
     posix_spawnattr_set_persona_np(&attr, 99, POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE);
@@ -261,6 +260,5 @@ int JTSpawnRootHelper(NSArray<NSString *> *arguments) {
     if (spawnError != 0 || pid <= 0) return -1;
     int status = 0;
     while (waitpid(pid, &status, 0) == -1 && errno == EINTR) {}
-    if (WIFEXITED(status)) return WEXITSTATUS(status);
-    return -1;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
