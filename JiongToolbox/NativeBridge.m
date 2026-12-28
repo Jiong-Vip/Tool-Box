@@ -2,12 +2,40 @@
 #import <IOKit/IOKitLib.h>
 #import <dlfcn.h>
 #import <errno.h>
-#import <libproc.h>
 #import <signal.h>
 #import <string.h>
-#import <sys/proc_info.h>
 #import <sys/sysctl.h>
 #import <unistd.h>
+
+// libproc.h / sys/proc_info.h are not in the iOS SDK; declare what we use.
+// The symbols exist in libSystem on iOS and work with TrollStore entitlements.
+#define PROC_PIDTASKINFO 4
+#define PROC_PIDPATHINFO_MAXSIZE 4096
+
+struct proc_taskinfo {
+    uint64_t pti_virtual_size;
+    uint64_t pti_resident_size;
+    uint64_t pti_total_user;
+    uint64_t pti_total_system;
+    uint64_t pti_threads_user;
+    uint64_t pti_threads_system;
+    int32_t pti_policy;
+    int32_t pti_faults;
+    int32_t pti_pageins;
+    int32_t pti_cow_faults;
+    int32_t pti_messages_sent;
+    int32_t pti_messages_received;
+    int32_t pti_syscalls_mach;
+    int32_t pti_syscalls_unix;
+    int32_t pti_csw;
+    int32_t pti_threadnum;
+    int32_t pti_numrunning;
+    int32_t pti_priority;
+};
+
+extern int proc_pidinfo(int pid, int flavor, uint64_t arg, void *buffer, int buffersize);
+extern int proc_pidpath(int pid, void *buffer, uint32_t buffersize);
+extern int proc_name(int pid, void *buffer, uint32_t buffersize);
 
 NSDictionary<NSString *, id> *JTBatteryProperties(void) {
     io_service_t service = IOServiceGetMatchingService(kIOMainPortDefault,
