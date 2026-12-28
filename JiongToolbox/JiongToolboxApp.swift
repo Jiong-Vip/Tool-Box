@@ -25,6 +25,7 @@ struct ContentView: View {
     private let tabs: [(title: String, icon: String)] = [
         ("应用", "square.grid.2x2"),
         ("进程", "cpu"),
+        ("网络", "network"),
         ("设备", "iphone"),
         ("工具", "wrench.and.screwdriver"),
     ]
@@ -33,8 +34,9 @@ struct ContentView: View {
         TabView(selection: $selection) {
             AppManagerView().tag(0)
             ProcessListView().tag(1)
-            DeviceInfoView().tag(2)
-            ToolsView().tag(3)
+            NetworkToolsView().tag(2)
+            DeviceInfoView().tag(3)
+            ToolsView().tag(4)
         }
         .tint(.teal)
         .toolbar(.hidden, for: .tabBar)
