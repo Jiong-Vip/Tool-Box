@@ -228,8 +228,6 @@ struct ProcessListView: View {
     enum Sort: String, CaseIterable {
         case cpu = "CPU↓"
         case memory = "内存↓"
-        case name = "名称"
-        case pid = "PID↓"
     }
 
     enum Filter: String, CaseIterable {
@@ -256,13 +254,15 @@ struct ProcessListView: View {
         switch sort {
         case .cpu: list.sort { $0.cpuPercent > $1.cpuPercent }
         case .memory: list.sort { $0.residentSize > $1.residentSize }
-        case .name: list.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        case .pid: list.sort { $0.pid > $1.pid }
         }
         return list
     }
 
     private var appCount: Int { model.processes.filter { $0.isAppProcess }.count }
+
+    private var totalMemory: Int64 {
+        Int64(ProcessInfo.processInfo.physicalMemory)
+    }
 
     private var backgroundAppProcesses: [ProcessInfoItem] {
         model.processes.filter {
@@ -360,25 +360,40 @@ struct ProcessListView: View {
                                     .font(.title3)
                             }
                             ownerIcon(proc)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(proc.name.isEmpty ? "(无名)" : proc.name)
-                                    .foregroundColor(.primary)
-                                    .lineLimit(1)
-                                Text("\(proc.ownerText) · PID \(proc.pid) · \(proc.statusText)")
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(spacing: 6) {
+                                    Text(proc.name.isEmpty ? "(无名)" : proc.name)
+                                        .foregroundColor(.primary)
+                                        .lineLimit(1)
+                                    if proc.status == 4 {
+                                        Text("已冻结")
+                                            .font(.caption2.weight(.medium))
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1)
+                                            .background(Color.blue.opacity(0.15))
+                                            .foregroundColor(.blue)
+                                            .clipShape(Capsule())
+                                    }
+                                }
+                                Text("\(proc.ownerText) · PID \(proc.pid)")
                                     .font(.caption)
                                     .foregroundColor(.secondary)
                                     .lineLimit(1)
-                            }
-                            Spacer()
-                            VStack(alignment: .trailing, spacing: 2) {
-                                Text(String(format: "%.1f%%", proc.cpuPercent))
-                                    .font(.system(.footnote, design: .monospaced))
-                                    .foregroundColor(proc.cpuPercent > 50 ? .red : .primary)
-                                Text(proc.residentSize > 0 ? formatBytes(proc.residentSize) : "—")
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
+                                UsageBar(
+                                    label: "CPU",
+                                    fraction: min(proc.cpuPercent / 100, 1),
+                                    text: String(format: "%.1f%%", proc.cpuPercent),
+                                    color: proc.cpuPercent > 50 ? .red : .teal
+                                )
+                                UsageBar(
+                                    label: "内存",
+                                    fraction: totalMemory > 0 ? min(Double(proc.residentSize) / Double(totalMemory), 1) : 0,
+                                    text: proc.residentSize > 0 ? formatBytes(proc.residentSize) : "—",
+                                    color: .indigo
+                                )
                             }
                         }
+                        .padding(.vertical, 2)
                     }
                     .buttonStyle(.plain)
                 }
@@ -389,7 +404,7 @@ struct ProcessListView: View {
                     }
                 }
             }
-            .navigationTitle("进程（\(model.processes.count)）")
+            .navigationTitle("进程")
             .searchable(text: $search, prompt: "名称、PID、应用或路径")
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
@@ -397,11 +412,24 @@ struct ProcessListView: View {
                         ForEach(Sort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
                     .pickerStyle(.segmented)
-                    .frame(width: 220)
+                    .frame(width: 140)
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     HStack(spacing: 12) {
                         Menu {
+                            Button {
+                                model.refresh(showToast: true)
+                            } label: {
+                                Label("刷新", systemImage: "arrow.clockwise")
+                            }
+                            Button {
+                                model.autoRefresh.toggle()
+                                ToastCenter.shared.show(model.autoRefresh ? "自动刷新已开启（3 秒）" : "自动刷新已关闭")
+                            } label: {
+                                Label(model.autoRefresh ? "关闭自动刷新" : "开启自动刷新（3 秒）",
+                                      systemImage: model.autoRefresh ? "pause.circle" : "arrow.triangle.2.circlepath")
+                            }
+                            Divider()
                             Button {
                                 confirmCleanup = true
                             } label: {
@@ -416,15 +444,6 @@ struct ProcessListView: View {
                         } label: {
                             Image(systemName: "ellipsis.circle")
                         }
-                        Button {
-                            model.refresh(showToast: true)
-                        } label: {
-                            Image(systemName: "arrow.clockwise")
-                        }
-                        Toggle(isOn: $model.autoRefresh) {
-                            Image(systemName: "arrow.triangle.2.circlepath")
-                        }
-                        .toggleStyle(.button)
                     }
                 }
             }
@@ -589,6 +608,37 @@ struct ProcessDetailView: View {
             dismiss()
         } else {
             message = "结束失败：\(error as String? ?? "未知错误")"
+        }
+    }
+}
+
+
+struct UsageBar: View {
+    let label: String
+    let fraction: Double
+    let text: String
+    let color: Color
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(label)
+                .font(.caption2)
+                .foregroundColor(.secondary)
+                .frame(width: 28, alignment: .leading)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.secondary.opacity(0.15))
+                    Capsule()
+                        .fill(color)
+                        .frame(width: max(geo.size.width * CGFloat(min(max(fraction, 0), 1)), fraction > 0 ? 3 : 0))
+                }
+            }
+            .frame(height: 5)
+            Text(text)
+                .font(.system(.caption2, design: .monospaced))
+                .foregroundColor(.secondary)
+                .frame(width: 62, alignment: .trailing)
         }
     }
 }
