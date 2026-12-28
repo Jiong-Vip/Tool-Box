@@ -287,8 +287,7 @@ struct AppManagerView: View {
     @State private var search = ""
     @State private var filter: Filter = .user
     @State private var loading = true
-    @State private var uninstallTarget: InstalledApp?
-    @State private var uninstalling = false
+    @State private var counts: [Filter: Int] = [:]
 
     enum Filter: String, CaseIterable {
         case user = "用户"
@@ -312,12 +311,7 @@ struct AppManagerView: View {
     }
 
     private func count(for filter: Filter) -> Int {
-        switch filter {
-        case .user: return apps.filter { $0.category == .user || $0.category == .sideloaded }.count
-        case .troll: return apps.filter { $0.category == .trollStore }.count
-        case .system: return apps.filter { $0.category == .system }.count
-        case .all: return apps.count
-        }
+        counts[filter] ?? 0
     }
 
     var body: some View {
@@ -339,25 +333,7 @@ struct AppManagerView: View {
             }
             .overlay { emptyOverlay }
             .onAppear { reload(showToast: false) }
-            .confirmationDialog(
-                uninstallTarget.map { "彻底卸载「\($0.name)」？" } ?? "",
-                isPresented: uninstallDialogBinding,
-                titleVisibility: .visible
-            ) {
-                Button("彻底卸载并清理", role: .destructive) {
-                    if let app = uninstallTarget { performUninstall(app) }
-                    uninstallTarget = nil
-                }
-                Button("取消", role: .cancel) { uninstallTarget = nil }
-            } message: {
-                Text("将卸载应用并清理 App Group 容器、偏好设置等残留，数据不可恢复。")
-            }
         }
-    }
-
-    private var uninstallDialogBinding: Binding<Bool> {
-        Binding(get: { uninstallTarget != nil },
-                set: { if !$0 { uninstallTarget = nil } })
     }
 
     private var filterPicker: some View {
@@ -378,15 +354,6 @@ struct AppManagerView: View {
             } label: {
                 appRow(app)
             }
-            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                if !app.isSystem && !app.isProtected {
-                    Button(role: .destructive) {
-                        uninstallTarget = app
-                    } label: {
-                        Label("卸载", systemImage: "trash.slash")
-                    }
-                }
-            }
         }
         .listStyle(.plain)
         .glassBackground()
@@ -406,28 +373,6 @@ struct AppManagerView: View {
                     .foregroundColor(.secondary)
             }
             .padding()
-        }
-    }
-
-    private func performUninstall(_ app: InstalledApp) {
-        guard !uninstalling else { return }
-        uninstalling = true
-        DispatchQueue.global(qos: .userInitiated).async {
-            _ = AppService.killAppProcesses(app: app)
-            let groups = AppService.detailExtras(bundleID: app.bundleID).groups
-            let accepted = AppService.uninstallApp(bundleID: app.bundleID)
-            Thread.sleep(forTimeInterval: 1.5)
-            let stillThere = AppService.installedApps().contains { $0.bundleID == app.bundleID }
-            let cleanup = AppService.cleanupLeftovers(app: app, groupContainers: groups)
-            DispatchQueue.main.async {
-                uninstalling = false
-                if accepted && !stillThere {
-                    ToastCenter.shared.show("已彻底卸载 \(app.name)")
-                } else {
-                    ToastCenter.shared.show("卸载未生效，已清理残留 \(cleanup.removed.count) 项")
-                }
-                reload(showToast: false)
-            }
         }
     }
 
@@ -481,6 +426,12 @@ struct AppManagerView: View {
             let result = AppService.installedApps()
             DispatchQueue.main.async {
                 apps = result
+                counts = [
+                    .user: result.filter { $0.category == .user || $0.category == .sideloaded }.count,
+                    .troll: result.filter { $0.category == .trollStore }.count,
+                    .system: result.filter { $0.category == .system }.count,
+                    .all: result.count,
+                ]
                 loading = false
                 if showToast {
                     ToastCenter.shared.show("已刷新 · 共 \(result.count) 个应用")
@@ -584,7 +535,7 @@ struct AppDetailView: View {
                 }
                 .disabled(app.dataContainerURL == nil || busy)
 
-                if !app.isSystem && !isProtectedApp {
+                if app.category != .system && !isProtectedApp {
                     Button(role: .destructive) {
                         confirmUninstall = true
                     } label: {
