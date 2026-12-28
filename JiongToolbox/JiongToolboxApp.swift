@@ -12,6 +12,15 @@ struct JiongToolboxApp: App {
 
 struct ContentView: View {
     @State private var selection = 0
+    @AppStorage("appearanceMode") private var appearanceMode = "dark"
+
+    private var colorScheme: ColorScheme? {
+        switch appearanceMode {
+        case "light": return .light
+        case "system": return nil
+        default: return .dark
+        }
+    }
 
     private let tabs: [(title: String, icon: String)] = [
         ("应用", "square.grid.2x2"),
@@ -33,6 +42,7 @@ struct ContentView: View {
             capsuleTabBar
         }
         .toastOverlay()
+        .preferredColorScheme(colorScheme)
     }
 
     private var capsuleTabBar: some View {
