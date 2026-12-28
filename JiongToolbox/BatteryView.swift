@@ -137,6 +137,7 @@ struct BatteryView: View {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
                         refresh()
+                        ToastCenter.shared.show("电池数据已刷新")
                     } label: {
                         Image(systemName: "arrow.clockwise")
                     }
