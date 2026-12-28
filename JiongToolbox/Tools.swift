@@ -56,22 +56,6 @@ enum QuickAction {
         return false
     }
 
-    static func rebuildIconCache() -> Bool {
-        guard let cls = NSClassFromString("LSApplicationWorkspace") as? NSObject.Type else { return false }
-        let defaultSel = NSSelectorFromString("defaultWorkspace")
-        guard cls.responds(to: defaultSel),
-              let ws = cls.perform(defaultSel)?.takeUnretainedValue() as? NSObject
-        else { return false }
-        let sel = NSSelectorFromString("_LSPrivateRebuildApplicationDatabasesForSystemApps:internal:user:")
-        guard ws.responds(to: sel),
-              let method = class_getInstanceMethod(type(of: ws), sel)
-        else { return false }
-        typealias RebuildFunc = @convention(c) (AnyObject, Selector, Bool, Bool, Bool) -> Void
-        let imp = method_getImplementation(method)
-        let fn = unsafeBitCast(imp, to: RebuildFunc.self)
-        fn(ws, sel, true, true, true)
-        return true
-    }
 }
 
 struct QuickActionsView: View {
@@ -109,20 +93,6 @@ struct QuickActionsView: View {
                           subtitle: "重启 backboardd，回到锁屏")
                 actionRow(.userspace, icon: "power",
                           subtitle: "launchctl reboot userspace")
-                Button {
-                    runRebuildIconCache()
-                } label: {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("刷新图标缓存").foregroundColor(.primary)
-                            Text("重建 LaunchServices 数据库，之后建议 Respring")
-                                .font(.caption).foregroundColor(.secondary)
-                        }
-                    } icon: {
-                        Image(systemName: "app.badge")
-                    }
-                }
-                .disabled(busy)
             }
 
             Section("清理") {
@@ -242,20 +212,6 @@ struct QuickActionsView: View {
         }
     }
 
-    private func runRebuildIconCache() {
-        busy = true
-        DispatchQueue.global(qos: .userInitiated).async {
-            let ok = QuickAction.rebuildIconCache()
-            DispatchQueue.main.async {
-                busy = false
-                if ok {
-                    ToastCenter.shared.show("图标缓存已刷新，建议 Respring 生效")
-                } else {
-                    message = "刷新图标缓存失败：接口不可用"
-                }
-            }
-        }
-    }
 
     private func clearBadge() {
         UIApplication.shared.applicationIconBadgeNumber = 0
