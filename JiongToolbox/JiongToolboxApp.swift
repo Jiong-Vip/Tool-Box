@@ -20,7 +20,10 @@ struct ContentView: View {
                 .tabItem { Label("电池", systemImage: "battery.75") }
             DeviceInfoView()
                 .tabItem { Label("设备", systemImage: "iphone") }
+            ToolsView()
+                .tabItem { Label("工具", systemImage: "wrench.and.screwdriver") }
         }
         .tint(.teal)
+        .toastOverlay()
     }
 }
