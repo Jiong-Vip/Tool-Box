@@ -7,7 +7,8 @@ int main(int argc, char *argv[]) {
         if (argc != 4 || strcmp(argv[1], "chmod") != 0) return 2;
         BOOL unfreeze = strcmp(argv[2], "1") == 0;
         NSString *path = [NSString stringWithUTF8String:argv[3]];
-        if (![path hasPrefix:@"/var/containers/Bundle/Application/"] ||
+        if (!([path hasPrefix:@"/var/containers/Bundle/Application/"] ||
+              [path hasPrefix:@"/private/var/containers/Bundle/Application/"]) ||
             [path containsString:@".."] ||
             ![path containsString:@".app/"]) {
             return 3;
