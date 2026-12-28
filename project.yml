@@ -19,8 +19,8 @@ targets:
       path: JiongToolbox/Info.plist
       properties:
         CFBundleDisplayName: 系统工具箱
-        CFBundleShortVersionString: "1.6.3"
-        CFBundleVersion: "10"
+        CFBundleShortVersionString: "1.6.4"
+        CFBundleVersion: "11"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
         UIApplicationSceneManifest:
