@@ -59,6 +59,12 @@ jobs:
         run: |
           APP=$(find build -name 'ToolBox.app' -type d | head -1)
           echo "App: $APP"
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          clang -arch arm64 -isysroot "$SDK" -miphoneos-version-min=16.0 \
+            -framework Foundation -fobjc-arc \
+            RootHelper/main.m -o "$APP/toolboxhelper"
+          chmod 755 "$APP/toolboxhelper"
+          ldid -S"$PWD/JiongToolbox/Entitlements.plist" "$APP/toolboxhelper"
           ldid -S"$PWD/JiongToolbox/Entitlements.plist" "$APP/ToolBox"
           ldid -e "$APP/ToolBox" || true
           rm -rf Payload ToolBox.ipa
