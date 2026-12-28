@@ -1,9 +1,11 @@
 import SwiftUI
 import UIKit
+import Charts
 
 struct BatteryView: View {
     @State private var props: [String: Any] = [:]
     @State private var timer: Timer?
+    @State private var history: [BatterySample] = []
 
     private func number(_ key: String) -> Double? {
         (props[key] as? NSNumber)?.doubleValue
@@ -125,12 +127,61 @@ struct BatteryView: View {
                     }
                 }
 
+                Section("历史记录") {
+                    if history.count < 2 {
+                        Text("采样中…每次打开电池页会记录一次（间隔至少 30 分钟），积累后显示电量与健康度曲线。已记录 \(history.count) 条。")
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                    } else {
+                        Chart(history) { sample in
+                            LineMark(
+                                x: .value("时间", sample.date),
+                                y: .value("电量", sample.level)
+                            )
+                            .foregroundStyle(Color.teal)
+                            .interpolationMethod(.catmullRom)
+                            LineMark(
+                                x: .value("时间", sample.date),
+                                y: .value("健康度", sample.health)
+                            )
+                            .foregroundStyle(Color.orange)
+                            .interpolationMethod(.catmullRom)
+                        }
+                        .chartYScale(domain: 0...105)
+                        .frame(height: 180)
+                        HStack(spacing: 16) {
+                            Label("电量", systemImage: "circle.fill")
+                                .foregroundColor(.teal).font(.caption)
+                            Label("健康度", systemImage: "circle.fill")
+                                .foregroundColor(.orange).font(.caption)
+                            Spacer()
+                            Text("\(history.count) 条记录")
+                                .font(.caption).foregroundColor(.secondary)
+                        }
+                    }
+                    if let last = history.last {
+                        InfoRow(label: "最近采样",
+                                value: last.date.formatted(date: .abbreviated, time: .shortened))
+                        InfoRow(label: "采样时循环次数", value: "\(last.cycles)")
+                    }
+                    if !history.isEmpty {
+                        Button(role: .destructive) {
+                            history = []
+                            UserDefaults.standard.removeObject(forKey: BatterySample.storageKey)
+                            ToastCenter.shared.show("电池历史已清除")
+                        } label: {
+                            Label("清除历史记录", systemImage: "trash")
+                        }
+                    }
+                }
+
                 Section("全部原始数据（点按复制）") {
                     ForEach(props.keys.sorted(), id: \.self) { key in
                         InfoRow(label: key, value: describe(props[key]), mono: true)
                     }
                 }
             }
+            .glassBackground()
             .navigationTitle("电池详情")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -165,6 +216,25 @@ struct BatteryView: View {
 
     private func refresh() {
         props = JTBatteryProperties()
+        recordSampleIfNeeded()
+    }
+
+    private func recordSampleIfNeeded() {
+        if history.isEmpty {
+            history = BatterySample.load()
+        }
+        guard let level = chargePercent, let health = healthPercent else { return }
+        let cycles = Int(number("CycleCount") ?? 0)
+        if let last = history.last,
+           Date().timeIntervalSince(last.date) < 1800,
+           last.cycles == cycles {
+            return
+        }
+        history.append(BatterySample(date: Date(), level: level, health: health, cycles: cycles))
+        if history.count > 1000 {
+            history.removeFirst(history.count - 1000)
+        }
+        BatterySample.save(history)
     }
 
     private func describe(_ value: Any?) -> String {
@@ -183,6 +253,30 @@ struct BatteryView: View {
             return data.map { String(format: "%02x", $0) }.joined()
         default:
             return String(describing: value ?? "nil")
+        }
+    }
+}
+
+
+struct BatterySample: Identifiable, Codable {
+    var id = UUID()
+    let date: Date
+    let level: Double
+    let health: Double
+    let cycles: Int
+
+    static let storageKey = "batteryHistory"
+
+    static func load() -> [BatterySample] {
+        guard let data = UserDefaults.standard.data(forKey: storageKey),
+              let decoded = try? JSONDecoder().decode([BatterySample].self, from: data)
+        else { return [] }
+        return decoded
+    }
+
+    static func save(_ samples: [BatterySample]) {
+        if let data = try? JSONEncoder().encode(samples) {
+            UserDefaults.standard.set(data, forKey: storageKey)
         }
     }
 }
