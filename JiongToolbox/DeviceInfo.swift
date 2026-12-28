@@ -20,6 +20,7 @@ struct DeviceInfoView: View {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
                         copyToPasteboard(allText)
+                        ToastCenter.shared.show("全部设备信息已复制")
                     } label: {
                         Image(systemName: "doc.on.doc")
                     }
