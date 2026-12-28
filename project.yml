@@ -1,4 +1,4 @@
-name: JiongToolbox
+name: ToolBox
 options:
   bundleIdPrefix: com.jiong
   deploymentTarget:
@@ -6,7 +6,7 @@ options:
   createIntermediateGroups: true
 
 targets:
-  JiongToolbox:
+  ToolBox:
     type: application
     platform: iOS
     sources:
@@ -19,8 +19,8 @@ targets:
       path: JiongToolbox/Info.plist
       properties:
         CFBundleDisplayName: 系统工具箱
-        CFBundleShortVersionString: "1.5.0"
-        CFBundleVersion: "6"
+        CFBundleShortVersionString: "1.6.0"
+        CFBundleVersion: "7"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
         UIApplicationSceneManifest:
@@ -31,9 +31,9 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.jiong.toolbox
-        PRODUCT_NAME: JiongToolbox
-        MARKETING_VERSION: "1.5.0"
-        CURRENT_PROJECT_VERSION: "6"
+        PRODUCT_NAME: ToolBox
+        MARKETING_VERSION: "1.6.0"
+        CURRENT_PROJECT_VERSION: "7"
         SWIFT_VERSION: "5.9"
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
