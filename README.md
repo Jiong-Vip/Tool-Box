@@ -1,27 +1,65 @@
-# 系统工具箱 (Tool-Box)
+# Tool-Box
 
-TrollStore 特权工具 App，iOS 16+，SwiftUI。
+**English** | [简体中文](README.zh-CN.md)
 
-## 功能
+A system toolbox for iOS 16, built for [TrollStore](https://github.com/opa334/TrollStore).
+It uses private APIs and TrollStore entitlements to provide app management,
+process inspection, battery and device information, and network tools —
+capabilities that are not available to ordinary App Store apps.
 
-- **应用管理**：已装应用列表（用户/系统筛选、搜索、图标、版本），详情含 Bundle ID、Team ID、本体/数据大小、Bundle 与数据容器路径；打开应用、清理缓存（Library/Caches + tmp）、备份数据容器、备份导出分享、从备份恢复。
-- **进程管理**：全部进程列表，CPU% / 内存 / 名称 / PID 排序，3 秒自动刷新；详情含 PPID、用户、状态、启动时间、可执行路径；SIGTERM / SIGKILL 结束进程（root 进程可能权限不足）。
-- **电池详情**：电量环、健康度、循环次数、设计/满充/当前容量、电压、电流、功率、温度、充电器功率、预计充满/剩余时间，以及 AppleSmartBattery 全部原始数据。
-- **设备信息**：机型、序列号、UDID、ECID、IMEI、ICCID、Wi-Fi/蓝牙 MAC、MLB 序列号、iOS/内核版本、开机时间、内存、CPU、屏幕、存储、基带。点按任意一行复制，右上角复制全部。
+## Features
 
-## 构建
+- **App manager** — list user / TrollStore / system apps with category
+  detection, search, app details (bundle & data size, paths, entitlements,
+  Info.plist), clear cache / clear all data, data backup & restore,
+  swipe-to-uninstall with leftover cleanup (TrollStore itself and this app
+  are protected).
+- **Process manager** — whole-device CPU and memory usage bars, process list
+  sorted by memory, ownership labels (app / TrollStore / system daemon with
+  Chinese descriptions), multi-select freeze / unfreeze / terminate,
+  one-tap background-app cleanup. Critical system processes are protected.
+- **Device info** — model, chip, serial, UDID, storage, network interfaces,
+  and more.
+- **Battery** — health, cycle count, design vs. current capacity,
+  temperature, voltage, charging state, plus a history chart sampled every
+  30 minutes.
+- **Network toolbox** — batch TCP-connect latency tests, DNS lookup
+  (IPv4/IPv6), HTTP latency test.
+- **Storage analysis** — rank installed apps by total size with
+  bundle/data breakdown.
+- **Quick actions** — Respring, logout (backboardd), userspace reboot.
+- **Appearance** — dark mode by default, switchable to light / system in
+  the Tools tab. Floating capsule tab bar.
 
-GitHub Actions（macos-14）自动构建：XcodeGen 生成工程 → xcodebuild 未签名编译 →
-ldid 以 `JiongToolbox/Entitlements.plist` 伪签名 → 打包 `ToolBox.ipa` 并发布 Release。
+## Install
 
-App Icon 以 base64 存在 `scripts/icon-1024.png.b64`（构建时还原），
-源图由 `scripts/make_icon.py` 生成。
+Download `ToolBox.ipa` from the latest
+[Release](https://github.com/Jiong-Vip/Tool-Box/releases) and install it
+with TrollStore. A normal sideload will not grant the required
+entitlements, and most features will not work.
 
-## 安装
+## Build
 
-下载 Release 里的 `ToolBox.ipa`，用巨魔商店安装。普通侧载无特权 entitlements，
-应用列表、电池原始数据、设备标识等功能将不可用。
+GitHub Actions (`.github/workflows/build-ipa.yml`) builds on a macOS
+runner: XcodeGen generates the project from `project.yml`, the app is
+compiled unsigned, fake-signed with ldid using
+`JiongToolbox/Entitlements.plist`, packaged as `ToolBox.ipa`, and
+published as a Release.
+
+## Disclaimer
+
+- This project is **not affiliated with, endorsed by, or sponsored by
+  Apple Inc.** Apple, iOS, and iPhone are trademarks of Apple Inc.
+- This software uses private APIs and elevated entitlements. It is
+  provided for personal, educational, and research use only.
+- Destructive actions (uninstall, data clearing, process termination,
+  respring, userspace reboot) can cause data loss or system instability.
+  **Use at your own risk.** The author is not responsible for any damage
+  to your device, data, or TrollStore installation.
+- Do not use this software to violate Apple's terms, local laws, or the
+  rights of others.
 
 ## License
 
-MITNC-1.1 (MIT + No Capture) — see [LICENSE](LICENSE).
+[MITNC-1.1](LICENSE) (MIT + No Capture). Source-available, not OSI
+open source.
