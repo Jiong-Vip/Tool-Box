@@ -318,33 +318,8 @@ struct AppManagerView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("筛选", selection: $filter) {
-                    ForEach(Filter.allCases, id: \.self) {
-                        Text("\($0.rawValue) \(count(for: $0))").tag($0)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal)
-                .padding(.vertical, 8)
-
-                List(filtered) { app in
-                    NavigationLink {
-                        AppDetailView(app: app)
-                    } label: {
-                        appRow(app)
-                    }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        if !app.isSystem && !app.isProtected {
-                            Button(role: .destructive) {
-                                uninstallTarget = app
-                            } label: {
-                                Label("卸载", systemImage: "trash.slash")
-                            }
-                        }
-                    }
-                }
-                .listStyle(.plain)
-                .glassBackground()
+                filterPicker
+                appList
             }
             .navigationTitle("应用管理")
             .searchable(text: $search, prompt: "名称或 Bundle ID")
@@ -357,26 +332,11 @@ struct AppManagerView: View {
                     }
                 }
             }
-            .overlay {
-                if loading {
-                    ProgressView("读取已安装应用…")
-                } else if apps.isEmpty {
-                    VStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle")
-                            .font(.largeTitle)
-                            .foregroundColor(.orange)
-                        Text("读不到应用列表\n请确认已通过巨魔安装（需要特权 entitlements）")
-                            .multilineTextAlignment(.center)
-                            .foregroundColor(.secondary)
-                    }
-                    .padding()
-                }
-            }
+            .overlay { emptyOverlay }
             .onAppear { reload(showToast: false) }
             .confirmationDialog(
                 uninstallTarget.map { "彻底卸载「\($0.name)」？" } ?? "",
-                isPresented: Binding(get: { uninstallTarget != nil },
-                                     set: { if !$0 { uninstallTarget = nil } }),
+                isPresented: uninstallDialogBinding,
                 titleVisibility: .visible
             ) {
                 Button("彻底卸载并清理", role: .destructive) {
@@ -387,6 +347,60 @@ struct AppManagerView: View {
             } message: {
                 Text("将卸载应用并清理 App Group 容器、偏好设置等残留，数据不可恢复。")
             }
+        }
+    }
+
+    private var uninstallDialogBinding: Binding<Bool> {
+        Binding(get: { uninstallTarget != nil },
+                set: { if !$0 { uninstallTarget = nil } })
+    }
+
+    private var filterPicker: some View {
+        Picker("筛选", selection: $filter) {
+            ForEach(Filter.allCases, id: \.self) { item in
+                Text("\(item.rawValue) \(count(for: item))").tag(item)
+            }
+        }
+        .pickerStyle(.segmented)
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+    }
+
+    private var appList: some View {
+        List(filtered) { app in
+            NavigationLink {
+                AppDetailView(app: app)
+            } label: {
+                appRow(app)
+            }
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                if !app.isSystem && !app.isProtected {
+                    Button(role: .destructive) {
+                        uninstallTarget = app
+                    } label: {
+                        Label("卸载", systemImage: "trash.slash")
+                    }
+                }
+            }
+        }
+        .listStyle(.plain)
+        .glassBackground()
+    }
+
+    @ViewBuilder
+    private var emptyOverlay: some View {
+        if loading {
+            ProgressView("读取已安装应用…")
+        } else if apps.isEmpty {
+            VStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.largeTitle)
+                    .foregroundColor(.orange)
+                Text("读不到应用列表\n请确认已通过巨魔安装（需要特权 entitlements）")
+                    .multilineTextAlignment(.center)
+                    .foregroundColor(.secondary)
+            }
+            .padding()
         }
     }
 
