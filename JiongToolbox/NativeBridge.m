@@ -257,7 +257,8 @@ int JTSpawnRootHelper(NSArray<NSString *> *arguments) {
     posix_spawnattr_destroy(&attr);
     for (NSUInteger i = 0; i < args.count; i++) free(argv[i]);
     free(argv);
-    if (spawnError != 0 || pid <= 0) return -1;
+    if (spawnError != 0) return -spawnError;
+    if (pid <= 0) return -999;
     int status = 0;
     while (waitpid(pid, &status, 0) == -1 && errno == EINTR) {}
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
