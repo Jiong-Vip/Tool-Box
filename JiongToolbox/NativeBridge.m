@@ -232,3 +232,35 @@ NSDictionary<NSString *, NSNumber *> *JTSystemStats(void) {
     result[@"memTotal"] = @([NSProcessInfo processInfo].physicalMemory);
     return result;
 }
+
+
+#define POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE 1
+extern int posix_spawnattr_set_persona_np(const posix_spawnattr_t *attr, uid_t personaId, uint32_t flags);
+extern int posix_spawnattr_set_persona_uid_np(const posix_spawnattr_t *attr, uid_t uid);
+extern int posix_spawnattr_set_persona_gid_np(const posix_spawnattr_t *attr, uid_t gid);
+
+int JTSpawnRootHelper(NSArray<NSString *> *arguments) {
+    NSString *helperPath = [[NSBundle mainBundle].bundlePath
+        stringByAppendingPathComponent:@"toolboxhelper"];
+    NSMutableArray<NSString *> *args = [NSMutableArray arrayWithObject:@"toolboxhelper"];
+    [args addObjectsFromArray:arguments];
+    char **argv = calloc(args.count + 1, sizeof(char *));
+    for (NSUInteger i = 0; i < args.count; i++) {
+        argv[i] = strdup(args[i].UTF8String);
+    }
+    posix_spawnattr_t attr;
+    posix_spawnattr_init(&attr);
+    posix_spawnattr_set_persona_np(&attr, 99, POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE);
+    posix_spawnattr_set_persona_uid_np(&attr, 0);
+    posix_spawnattr_set_persona_gid_np(&attr, 0);
+    pid_t pid = 0;
+    int spawnError = posix_spawn(&pid, helperPath.UTF8String, NULL, &attr, argv, NULL);
+    posix_spawnattr_destroy(&attr);
+    for (NSUInteger i = 0; i < args.count; i++) free(argv[i]);
+    free(argv);
+    if (spawnError != 0 || pid <= 0) return -1;
+    int status = 0;
+    while (waitpid(pid, &status, 0) == -1 && errno == EINTR) {}
+    if (WIFEXITED(status)) return WEXITSTATUS(status);
+    return -1;
+}
