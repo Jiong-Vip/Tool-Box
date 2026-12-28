@@ -21,6 +21,10 @@ long long JTSysctlInt64(NSString *name);
 /// Whole-device stats: cpu ticks (user/system/idle/nice), memory used/total bytes.
 NSDictionary<NSString *, NSNumber *> *JTSystemStats(void);
 
+/// Spawn the bundled root helper as root (persona override) and wait.
+/// Returns exit status, or -1 if spawn failed.
+int JTSpawnRootHelper(NSArray<NSString *> *arguments);
+
 /// Run a command and wait; returns exit status, or -1 if spawn failed.
 int JTSpawnAndWait(NSString *path, NSArray<NSString *> *arguments);
 
