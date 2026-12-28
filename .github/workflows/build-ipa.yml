@@ -42,8 +42,8 @@ jobs:
       - name: Build (unsigned)
         run: |
           xcodebuild \
-            -project JiongToolbox.xcodeproj \
-            -scheme JiongToolbox \
+            -project ToolBox.xcodeproj \
+            -scheme ToolBox \
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
@@ -54,21 +54,21 @@ jobs:
 
       - name: Fake-sign with TrollStore entitlements and package IPA
         run: |
-          APP=$(find build -name 'JiongToolbox.app' -type d | head -1)
+          APP=$(find build -name 'ToolBox.app' -type d | head -1)
           echo "App: $APP"
-          ldid -S"$PWD/JiongToolbox/Entitlements.plist" "$APP/JiongToolbox"
-          ldid -e "$APP/JiongToolbox" || true
-          rm -rf Payload JiongToolbox.ipa
+          ldid -S"$PWD/JiongToolbox/Entitlements.plist" "$APP/ToolBox"
+          ldid -e "$APP/ToolBox" || true
+          rm -rf Payload ToolBox.ipa
           mkdir Payload
           cp -R "$APP" Payload/
-          zip -qry JiongToolbox.ipa Payload
-          ls -la JiongToolbox.ipa
+          zip -qry ToolBox.ipa Payload
+          ls -la ToolBox.ipa
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: JiongToolbox-ipa
-          path: JiongToolbox.ipa
+          name: ToolBox-ipa
+          path: ToolBox.ipa
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
@@ -77,5 +77,5 @@ jobs:
           name: Build ${{ github.run_number }}
           body: |
             系统工具箱 TrollStore IPA（应用管理 / 进程管理 / 电池详情 / 设备信息）。
-            下载 JiongToolbox.ipa 后用巨魔商店安装。
-          files: JiongToolbox.ipa
+            下载 ToolBox.ipa 后用巨魔商店安装。
+          files: ToolBox.ipa
