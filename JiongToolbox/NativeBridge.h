@@ -18,6 +18,9 @@ BOOL JTKillProcess(int pid, int signal, NSString *_Nullable *_Nullable errorMess
 NSString *_Nullable JTSysctlString(NSString *name);
 long long JTSysctlInt64(NSString *name);
 
+/// Whole-device stats: cpu ticks (user/system/idle/nice), memory used/total bytes.
+NSDictionary<NSString *, NSNumber *> *JTSystemStats(void);
+
 /// Run a command and wait; returns exit status, or -1 if spawn failed.
 int JTSpawnAndWait(NSString *path, NSArray<NSString *> *arguments);
 
