@@ -178,3 +178,32 @@ long long JTSysctlInt64(NSString *name) {
     }
     return value;
 }
+
+NSString *JTBootNonceHex(void) {
+    io_registry_entry_t chosen = IORegistryEntryFromPath(kIOMainPortDefault, "IODeviceTree:/chosen");
+    if (chosen == IO_OBJECT_NULL) {
+        return nil;
+    }
+    CFTypeRef value = IORegistryEntryCreateCFProperty(chosen, CFSTR("boot-nonce"), kCFAllocatorDefault, 0);
+    IOObjectRelease(chosen);
+    if (value == NULL) {
+        return nil;
+    }
+    NSData *data = nil;
+    if (CFGetTypeID(value) == CFDataGetTypeID()) {
+        data = (__bridge_transfer NSData *)value;
+    } else {
+        CFRelease(value);
+        return nil;
+    }
+    if (data.length == 0) {
+        return nil;
+    }
+    NSMutableString *hex = [NSMutableString stringWithCapacity:data.length * 2 + 2];
+    [hex appendString:@"0x"];
+    const unsigned char *bytes = data.bytes;
+    for (NSUInteger i = 0; i < data.length; i++) {
+        [hex appendFormat:@"%02x", bytes[i]];
+    }
+    return hex;
+}
