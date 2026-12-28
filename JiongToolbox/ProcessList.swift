@@ -138,6 +138,11 @@ let systemDaemonNotes: [String: String] = [
 final class ProcessViewModel: ObservableObject {
     @Published var processes: [ProcessInfoItem] = []
     @Published var autoRefresh = true
+    @Published var systemCPUPercent: Double = 0
+    @Published var memoryUsed: Int64 = 0
+    @Published var memoryTotal: Int64 = Int64(ProcessInfo.processInfo.physicalMemory)
+
+    private var previousSystemTicks: (busy: UInt64, total: UInt64)?
 
     private var previousCPU: [Int32: UInt64] = [:]
     private var previousDate: Date?
@@ -171,9 +176,25 @@ final class ProcessViewModel: ObservableObject {
         timer = nil
     }
 
+    private func updateSystemStats(_ stats: [String: NSNumber]) {
+        let user = stats["cpuUser"]?.uint64Value ?? 0
+        let system = stats["cpuSystem"]?.uint64Value ?? 0
+        let idle = stats["cpuIdle"]?.uint64Value ?? 0
+        let nice = stats["cpuNice"]?.uint64Value ?? 0
+        let busy = user + system + nice
+        let total = busy + idle
+        if let prev = previousSystemTicks, total > prev.total {
+            systemCPUPercent = Double(busy - prev.busy) / Double(total - prev.total) * 100
+        }
+        previousSystemTicks = (busy, total)
+        if let used = stats["memUsed"]?.int64Value { memoryUsed = used }
+        if let totalMem = stats["memTotal"]?.int64Value, totalMem > 0 { memoryTotal = totalMem }
+    }
+
     func refresh(showToast: Bool = false) {
         DispatchQueue.global(qos: .userInitiated).async {
             let raw = JTProcessList()
+            let stats = JTSystemStats()
             let now = Date()
             DispatchQueue.main.async {
                 let elapsed = self.previousDate.map { now.timeIntervalSince($0) } ?? 0
@@ -203,6 +224,7 @@ final class ProcessViewModel: ObservableObject {
                     )
                 }
                 items.sort { $0.cpuPercent > $1.cpuPercent }
+                self.updateSystemStats(stats)
                 self.previousCPU = Dictionary(uniqueKeysWithValues: items.map { ($0.pid, $0.cpuTime) })
                 self.previousDate = now
                 self.processes = items
@@ -259,6 +281,28 @@ struct ProcessListView: View {
     }
 
     private var appCount: Int { model.processes.filter { $0.isAppProcess }.count }
+
+    private var systemOverview: some View {
+        VStack(spacing: 8) {
+            UsageBar(
+                label: "CPU",
+                fraction: min(model.systemCPUPercent / 100, 1),
+                text: String(format: "整机 %.1f%%", model.systemCPUPercent),
+                color: model.systemCPUPercent > 80 ? .red : .teal,
+                textWidth: 92
+            )
+            UsageBar(
+                label: "内存",
+                fraction: model.memoryTotal > 0 ? Double(model.memoryUsed) / Double(model.memoryTotal) : 0,
+                text: "\(formatBytes(model.memoryUsed)) / \(formatBytes(model.memoryTotal))",
+                color: .indigo,
+                textWidth: 150
+            )
+        }
+        .padding(.horizontal)
+        .padding(.top, 10)
+        .padding(.bottom, 2)
+    }
 
     private var totalMemory: Int64 {
         Int64(ProcessInfo.processInfo.physicalMemory)
@@ -332,6 +376,7 @@ struct ProcessListView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                systemOverview
                 Picker("筛选", selection: $filter) {
                     Text("全部 \(model.processes.count)").tag(Filter.all)
                     Text("应用 \(appCount)").tag(Filter.apps)
@@ -379,18 +424,15 @@ struct ProcessListView: View {
                                     .font(.caption)
                                     .foregroundColor(.secondary)
                                     .lineLimit(1)
-                                UsageBar(
-                                    label: "CPU",
-                                    fraction: min(proc.cpuPercent / 100, 1),
-                                    text: String(format: "%.1f%%", proc.cpuPercent),
-                                    color: proc.cpuPercent > 50 ? .red : .teal
-                                )
-                                UsageBar(
-                                    label: "内存",
-                                    fraction: totalMemory > 0 ? min(Double(proc.residentSize) / Double(totalMemory), 1) : 0,
-                                    text: proc.residentSize > 0 ? formatBytes(proc.residentSize) : "—",
-                                    color: .indigo
-                                )
+                            }
+                            Spacer()
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text(String(format: "%.1f%%", proc.cpuPercent))
+                                    .font(.system(.footnote, design: .monospaced))
+                                    .foregroundColor(proc.cpuPercent > 50 ? .red : .primary)
+                                Text(proc.residentSize > 0 ? formatBytes(proc.residentSize) : "—")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
                             }
                         }
                         .padding(.vertical, 2)
@@ -619,6 +661,7 @@ struct UsageBar: View {
     let fraction: Double
     let text: String
     let color: Color
+    var textWidth: CGFloat = 62
 
     var body: some View {
         HStack(spacing: 6) {
@@ -639,7 +682,7 @@ struct UsageBar: View {
             Text(text)
                 .font(.system(.caption2, design: .monospaced))
                 .foregroundColor(.secondary)
-                .frame(width: 62, alignment: .trailing)
+                .frame(width: textWidth, alignment: .trailing)
         }
     }
 }
