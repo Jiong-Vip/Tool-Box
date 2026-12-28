@@ -181,7 +181,6 @@ struct BatteryView: View {
                     }
                 }
             }
-            .glassBackground()
             .navigationTitle("电池详情")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
