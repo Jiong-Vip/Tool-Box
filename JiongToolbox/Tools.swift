@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UserNotifications
 
 struct ToolsView: View {
     var body: some View {
@@ -7,31 +8,31 @@ struct ToolsView: View {
             List {
                 Section {
                     NavigationLink {
-                        CrashLogListView()
+                        BatteryView()
                     } label: {
                         Label {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("崩溃日志")
-                                Text("CrashReporter 报告查看、导出与清理")
+                                Text("电池详情")
+                                Text("健康度、循环次数、电压电流与原始数据")
                                     .font(.caption)
                                     .foregroundColor(.secondary)
                             }
                         } icon: {
-                            Image(systemName: "doc.text.magnifyingglass")
+                            Image(systemName: "battery.75")
                         }
                     }
                     NavigationLink {
-                        SHSHView()
+                        QuickActionsView()
                     } label: {
                         Label {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("SHSH / 票据")
-                                Text("ECID、Generator、apticket 查看与备份")
+                                Text("快捷操作")
+                                Text("Respring、注销、重启用户空间、清角标等")
                                     .font(.caption)
                                     .foregroundColor(.secondary)
-                                }
+                            }
                         } icon: {
-                            Image(systemName: "ticket")
+                            Image(systemName: "bolt")
                         }
                     }
                 }
@@ -41,250 +42,144 @@ struct ToolsView: View {
     }
 }
 
-// MARK: - Crash logs
+// MARK: - Quick actions
 
-struct CrashLogItem: Identifiable {
-    let url: URL
-    let size: Int64
-    let modified: Date
-    var id: String { url.path }
-    var name: String { url.lastPathComponent }
-}
-
-struct CrashLogListView: View {
-    @State private var logs: [CrashLogItem] = []
-    @State private var search = ""
-    @State private var confirmDeleteAll = false
-
-    private static let directories = [
-        "/var/mobile/Library/Logs/CrashReporter",
-        "/var/mobile/Library/Logs/CrashReporter/Retired",
-        "/Library/Logs/CrashReporter",
-    ]
-
-    private var filtered: [CrashLogItem] {
-        if search.isEmpty { return logs }
-        return logs.filter { $0.name.localizedCaseInsensitiveContains(search) }
+enum QuickAction {
+    static func killProcess(named name: String, signal: Int32 = 15) -> Bool {
+        for dict in JTProcessList() {
+            guard (dict["name"] as? String) == name,
+                  let pid = (dict["pid"] as? NSNumber)?.int32Value
+            else { continue }
+            var error: NSString?
+            return JTKillProcess(pid, signal, &error)
+        }
+        return false
     }
 
-    var body: some View {
-        List(filtered) { log in
-            NavigationLink {
-                CrashLogDetailView(log: log)
-            } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(log.name)
-                        .font(.system(.footnote, design: .monospaced))
-                        .lineLimit(2)
-                    Text("\(log.modified.formatted(date: .abbreviated, time: .standard)) · \(formatBytes(log.size))")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
-            }
-        }
-        .navigationTitle("崩溃日志（\(logs.count)）")
-        .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $search, prompt: "按进程名搜索")
-        .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Menu {
-                    Button {
-                        reload(showToast: true)
-                    } label: {
-                        Label("刷新", systemImage: "arrow.clockwise")
-                    }
-                    Button(role: .destructive) {
-                        confirmDeleteAll = true
-                    } label: {
-                        Label("删除全部", systemImage: "trash")
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }
-            }
-        }
-        .overlay {
-            if logs.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle")
-                        .font(.largeTitle)
-                        .foregroundColor(.green)
-                    Text("没有崩溃日志")
-                        .foregroundColor(.secondary)
-                }
-            }
-        }
-        .onAppear { reload(showToast: false) }
-        .confirmationDialog("删除全部崩溃日志？", isPresented: $confirmDeleteAll, titleVisibility: .visible) {
-            Button("删除", role: .destructive) { deleteAll() }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("共 \(logs.count) 个文件，删除后不可恢复。")
-        }
-    }
-
-    private func reload(showToast: Bool) {
-        DispatchQueue.global(qos: .userInitiated).async {
-            let fm = FileManager.default
-            var items: [CrashLogItem] = []
-            for dir in Self.directories {
-                let url = URL(fileURLWithPath: dir)
-                guard let files = try? fm.contentsOfDirectory(
-                    at: url,
-                    includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey]
-                ) else { continue }
-                for file in files {
-                    let values = try? file.resourceValues(
-                        forKeys: [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey]
-                    )
-                    guard values?.isRegularFile == true else { continue }
-                    items.append(CrashLogItem(
-                        url: file,
-                        size: Int64(values?.fileSize ?? 0),
-                        modified: values?.contentModificationDate ?? .distantPast
-                    ))
-                }
-            }
-            items.sort { $0.modified > $1.modified }
-            DispatchQueue.main.async {
-                logs = items
-                if showToast {
-                    ToastCenter.shared.show("已刷新 · 共 \(items.count) 个日志")
-                }
-            }
-        }
-    }
-
-    private func deleteAll() {
-        var deleted = 0
-        var failed = 0
-        for log in logs {
-            do {
-                try FileManager.default.removeItem(at: log.url)
-                deleted += 1
-            } catch {
-                failed += 1
-            }
-        }
-        ToastCenter.shared.show(failed == 0 ? "已删除 \(deleted) 个日志" : "删除 \(deleted) 个，失败 \(failed) 个")
-        reload(showToast: false)
+    static func rebuildIconCache() -> Bool {
+        guard let cls = NSClassFromString("LSApplicationWorkspace") as? NSObject.Type else { return false }
+        let defaultSel = NSSelectorFromString("defaultWorkspace")
+        guard cls.responds(to: defaultSel),
+              let ws = cls.perform(defaultSel)?.takeUnretainedValue() as? NSObject
+        else { return false }
+        let sel = NSSelectorFromString("_LSPrivateRebuildApplicationDatabasesForSystemApps:internal:user:")
+        guard ws.responds(to: sel),
+              let method = class_getInstanceMethod(type(of: ws), sel)
+        else { return false }
+        typealias RebuildFunc = @convention(c) (AnyObject, Selector, Bool, Bool, Bool) -> Void
+        let imp = method_getImplementation(method)
+        let fn = unsafeBitCast(imp, to: RebuildFunc.self)
+        fn(ws, sel, true, true, true)
+        return true
     }
 }
 
-struct CrashLogDetailView: View {
-    let log: CrashLogItem
-    @State private var text = "加载中…"
-    @State private var showShare = false
-
-    var body: some View {
-        ScrollView {
-            Text(text)
-                .font(.system(.caption2, design: .monospaced))
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding()
-        }
-        .navigationTitle(log.name)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                HStack(spacing: 14) {
-                    Button {
-                        copyToPasteboard(text)
-                        ToastCenter.shared.show("日志已复制")
-                    } label: {
-                        Image(systemName: "doc.on.doc")
-                    }
-                    Button {
-                        showShare = true
-                    } label: {
-                        Image(systemName: "square.and.arrow.up")
-                    }
-                }
-            }
-        }
-        .sheet(isPresented: $showShare) {
-            ShareSheet(items: [log.url])
-        }
-        .onAppear {
-            DispatchQueue.global(qos: .userInitiated).async {
-                let limit = 512 * 1024
-                var content = ""
-                if let handle = try? FileHandle(forReadingFrom: log.url) {
-                    let data = handle.readData(ofLength: limit)
-                    content = String(data: data, encoding: .utf8) ?? "(无法以 UTF-8 解码)"
-                    if log.size > limit {
-                        content += "\n\n…（文件较大，仅显示前 512 KB，完整内容请导出分享）"
-                    }
-                    try? handle.close()
-                } else {
-                    content = "无法读取该文件（权限不足）"
-                }
-                DispatchQueue.main.async { text = content }
-            }
-        }
-    }
-}
-
-// MARK: - SHSH / apticket
-
-struct SHSHView: View {
-    @State private var rows: [(String, String)] = []
-    @State private var aptickets: [(path: String, size: Int64)] = []
-    @State private var shareURL: URL?
+struct QuickActionsView: View {
+    @State private var confirm: Action?
     @State private var message: String?
+    @State private var busy = false
 
-    private static let apticketCandidates = [
-        "/System/Library/Caches/apticket.der",
-        "/usr/standalone/firmware/apticket.der",
-        "/private/var/mobile/Library/Caches/apticket.der",
-        "/var/mobile/Library/Caches/apticket.der",
-    ]
+    enum Action: String, Identifiable {
+        case respring = "Respring"
+        case logout = "注销"
+        case userspace = "重启用户空间"
+        case audio = "重启音频服务"
+        var id: String { rawValue }
+
+        var detail: String {
+            switch self {
+            case .respring:
+                return "重启 SpringBoard 桌面，屏幕会黑一下回到锁屏，未保存的内容可能丢失。"
+            case .logout:
+                return "重启 backboardd（触摸与显示服务），效果类似注销后重新登录，屏幕会黑一下。"
+            case .userspace:
+                return "通过 launchctl 重启全部用户空间服务，比 Respring 更彻底。无 root 时可能因权限不足失败，失败会如实提示。"
+            case .audio:
+                return "重启 mediaserverd，解决无声、音频路由异常等问题，正在播放的声音会中断。"
+            }
+        }
+    }
 
     var body: some View {
         List {
-            Section("设备标识（点按复制）") {
-                ForEach(rows, id: \.0) { row in
-                    InfoRow(label: row.0, value: row.1, mono: true)
-                }
-            }
-
-            Section("apticket 票据文件") {
-                if aptickets.isEmpty {
-                    Text("未找到 apticket.der（候选路径均不存在或无权限）")
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
-                } else {
-                    ForEach(aptickets, id: \.path) { ticket in
-                        InfoRow(label: formatBytes(ticket.size), value: ticket.path, mono: true)
-                    }
-                    Button {
-                        backupAptickets()
-                    } label: {
-                        Label("备份并导出", systemImage: "square.and.arrow.up")
-                    }
-                }
-            }
-
-            Section {
-                Text("Generator 是当前 boot-nonce；在线向苹果服务器保存 SHSH 票据不在本版范围内。备份的 apticket 与 ECID、Generator 请妥善保管。")
-                    .font(.footnote)
-                    .foregroundColor(.secondary)
-            }
-        }
-        .navigationTitle("SHSH / 票据")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
+            Section("桌面与系统") {
+                actionRow(.respring, icon: "arrow.triangle.2.circlepath",
+                          subtitle: "重启 SpringBoard 桌面")
+                actionRow(.logout, icon: "rectangle.portrait.and.arrow.right",
+                          subtitle: "重启 backboardd，回到锁屏")
+                actionRow(.userspace, icon: "power",
+                          subtitle: "launchctl reboot userspace")
                 Button {
-                    reload()
-                    ToastCenter.shared.show("已刷新")
+                    runRebuildIconCache()
                 } label: {
-                    Image(systemName: "arrow.clockwise")
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("刷新图标缓存").foregroundColor(.primary)
+                            Text("重建 LaunchServices 数据库，之后建议 Respring")
+                                .font(.caption).foregroundColor(.secondary)
+                        }
+                    } icon: {
+                        Image(systemName: "app.badge")
+                    }
+                }
+                .disabled(busy)
+            }
+
+            Section("清理") {
+                Button {
+                    clearBadge()
+                } label: {
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("一键清角标").foregroundColor(.primary)
+                            Text("清除本应用角标与已送达通知（系统不允许清其他应用角标）")
+                                .font(.caption).foregroundColor(.secondary)
+                        }
+                    } icon: {
+                        Image(systemName: "bell.slash")
+                    }
+                }
+                Button {
+                    clearOwnCache()
+                } label: {
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("清理本应用缓存").foregroundColor(.primary)
+                            Text("删除系统工具箱自身的缓存与临时文件")
+                                .font(.caption).foregroundColor(.secondary)
+                        }
+                    } icon: {
+                        Image(systemName: "trash")
+                    }
+                }
+                actionRow(.audio, icon: "speaker.wave.2",
+                          subtitle: "重启 mediaserverd 音频服务")
+            }
+
+            if busy {
+                Section {
+                    HStack {
+                        ProgressView()
+                        Text("执行中…").foregroundColor(.secondary)
+                    }
                 }
             }
         }
-        .onAppear { reload() }
+        .navigationTitle("快捷操作")
+        .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog(
+            confirm.map { "确认\($0.rawValue)？" } ?? "",
+            isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("执行", role: .destructive) {
+                if let action = confirm { run(action) }
+                confirm = nil
+            }
+            Button("取消", role: .cancel) { confirm = nil }
+        } message: {
+            Text(confirm?.detail ?? "")
+        }
         .alert("提示", isPresented: Binding(
             get: { message != nil },
             set: { if !$0 { message = nil } }
@@ -293,78 +188,97 @@ struct SHSHView: View {
         } message: {
             Text(message ?? "")
         }
-        .sheet(item: Binding(
-            get: { shareURL.map { SHSHShareItem(url: $0) } },
-            set: { shareURL = $0?.url }
-        )) { item in
-            ShareSheet(items: [item.url])
-        }
     }
 
-    private func mg(_ key: String) -> String? {
-        switch JTMobileGestaltValue(key) {
-        case let string as String where !string.isEmpty:
-            return string
-        case let number as NSNumber:
-            return number.stringValue
-        case let data as Data:
-            return data.map { String(format: "%02x", $0) }.joined()
-        default:
-            return nil
-        }
-    }
-
-    private func reload() {
-        var result: [(String, String)] = []
-        if let raw = JTMobileGestaltValue("UniqueChipID") as? NSNumber {
-            result.append(("ECID", String(format: "0x%llX (%lld)", raw.int64Value, raw.int64Value)))
-        }
-        if let value = mg("ProductType") { result.append(("ProductType", value)) }
-        if let value = mg("HardwarePlatform") { result.append(("BoardConfig", value)) }
-        if let value = mg("BoardId") { result.append(("Board ID", value)) }
-        if let value = mg("ChipID") { result.append(("Chip ID", value)) }
-        if let value = mg("SerialNumber") { result.append(("序列号", value)) }
-        if let value = mg("UniqueDeviceID") { result.append(("UDID", value)) }
-        result.append(("Generator (boot-nonce)", JTBootNonceHex() ?? "未能读取"))
-        if let version = mg("ProductVersion"), let build = mg("BuildVersion") {
-            result.append(("iOS", "\(version) (\(build))"))
-        }
-        rows = result
-
-        let fm = FileManager.default
-        aptickets = Self.apticketCandidates.compactMap { path in
-            guard fm.fileExists(atPath: path),
-                  let attrs = try? fm.attributesOfItem(atPath: path),
-                  let size = attrs[.size] as? NSNumber
-            else { return nil }
-            return (path, size.int64Value)
-        }
-    }
-
-    private func backupAptickets() {
-        let fm = FileManager.default
-        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyyMMdd-HHmmss"
-        let dir = docs.appendingPathComponent("SHSH")
-            .appendingPathComponent(formatter.string(from: Date()))
-        do {
-            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-            for (index, ticket) in aptickets.enumerated() {
-                let name = aptickets.count == 1 ? "apticket.der" : "apticket-\(index).der"
-                try fm.copyItem(atPath: ticket.path, toPath: dir.appendingPathComponent(name).path)
+    private func actionRow(_ action: Action, icon: String, subtitle: String) -> some View {
+        Button {
+            confirm = action
+        } label: {
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(action.rawValue).foregroundColor(.primary)
+                    Text(subtitle).font(.caption).foregroundColor(.secondary)
+                }
+            } icon: {
+                Image(systemName: icon)
             }
-            let info = rows.map { "\($0.0): \($0.1)" }.joined(separator: "\n")
-            try info.write(to: dir.appendingPathComponent("info.txt"), atomically: true, encoding: .utf8)
-            ToastCenter.shared.show("票据已备份")
-            shareURL = dir
-        } catch {
-            message = "备份失败：\(error.localizedDescription)"
+        }
+        .disabled(busy)
+    }
+
+    private func run(_ action: Action) {
+        switch action {
+        case .respring:
+            if QuickAction.killProcess(named: "SpringBoard") {
+                ToastCenter.shared.show("正在 Respring…")
+            } else {
+                message = "Respring 失败：找不到 SpringBoard 或权限不足"
+            }
+        case .logout:
+            if QuickAction.killProcess(named: "backboardd") {
+                ToastCenter.shared.show("正在注销…")
+            } else {
+                message = "注销失败：找不到 backboardd 或权限不足"
+            }
+        case .audio:
+            if QuickAction.killProcess(named: "mediaserverd") {
+                ToastCenter.shared.show("音频服务已重启")
+            } else {
+                message = "重启音频失败：找不到 mediaserverd 或权限不足"
+            }
+        case .userspace:
+            busy = true
+            DispatchQueue.global(qos: .userInitiated).async {
+                let code = JTSpawnAndWait("/bin/launchctl", ["reboot", "userspace"])
+                DispatchQueue.main.async {
+                    busy = false
+                    if code == 0 {
+                        ToastCenter.shared.show("正在重启用户空间…")
+                    } else {
+                        message = "重启用户空间失败（launchctl 退出码 \(code)），无 root 时通常权限不足。可以改用 Respring 或注销。"
+                    }
+                }
+            }
         }
     }
-}
 
-private struct SHSHShareItem: Identifiable {
-    let url: URL
-    var id: String { url.path }
+    private func runRebuildIconCache() {
+        busy = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let ok = QuickAction.rebuildIconCache()
+            DispatchQueue.main.async {
+                busy = false
+                if ok {
+                    ToastCenter.shared.show("图标缓存已刷新，建议 Respring 生效")
+                } else {
+                    message = "刷新图标缓存失败：接口不可用"
+                }
+            }
+        }
+    }
+
+    private func clearBadge() {
+        UIApplication.shared.applicationIconBadgeNumber = 0
+        let center = UNUserNotificationCenter.current()
+        center.removeAllDeliveredNotifications()
+        center.setBadgeCount(0) { _ in }
+        ToastCenter.shared.show("角标已清除")
+    }
+
+    private func clearOwnCache() {
+        let fm = FileManager.default
+        var freed: Int64 = 0
+        if let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask).first {
+            freed += directorySize(caches)
+            if let items = try? fm.contentsOfDirectory(at: caches, includingPropertiesForKeys: nil) {
+                for item in items { try? fm.removeItem(at: item) }
+            }
+        }
+        let tmp = URL(fileURLWithPath: NSTemporaryDirectory())
+        freed += directorySize(tmp)
+        if let items = try? fm.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil) {
+            for item in items { try? fm.removeItem(at: item) }
+        }
+        ToastCenter.shared.show("缓存已清理 · 释放 \(formatBytes(freed))")
+    }
 }
