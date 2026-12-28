@@ -344,6 +344,7 @@ struct AppManagerView: View {
                     }
                 }
                 .listStyle(.plain)
+                .glassBackground()
             }
             .navigationTitle("应用管理")
             .searchable(text: $search, prompt: "名称或 Bundle ID")
