@@ -34,7 +34,7 @@ capabilities that are not available to ordinary App Store apps.
 ## Install
 
 Download `ToolBox.ipa` from the latest
-[Release](https://github.com/Jiong-Vip/Tool-Box/releases) and install it
+[Release](https://github.com/Jiong-Vip/TrollStore-Tool-Box/releases) and install it
 with TrollStore. A normal sideload will not grant the required
 entitlements, and most features will not work.
 
