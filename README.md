@@ -27,7 +27,7 @@
 
 ## 安装
 
-从最新 [Release](https://github.com/Jiong-Vip/Tool-Box/releases)
+从最新 [Release](https://github.com/Jiong-Vip/TrollStore-Tool-Box/releases)
 下载 `ToolBox.ipa`，用巨魔商店安装。普通侧载没有所需权限，
 大部分功能无法工作。
 
